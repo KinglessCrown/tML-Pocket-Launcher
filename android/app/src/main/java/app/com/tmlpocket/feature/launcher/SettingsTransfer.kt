@@ -30,40 +30,6 @@ internal object SettingsTransfer {
         "steadyCores",
     )
 
-    private val PERFORMANCE_FIELDS = listOf(
-        "performanceProfile",
-        "dotnetRuntime",
-        "componentRuntime",
-        "managedMemoryMode",
-        "managedHeapLimitMiB",
-        "adpfEnabled",
-        "swappyEnabled",
-        "modLoadFastPath",
-        "backgroundModLoading",
-        "gpuHighClock",
-        "launchArguments",
-    )
-
-    private val RENDERING_FIELDS = listOf(
-        "renderResolutionPercent",
-        "fixed1080p",
-        "customResolutionEnabled",
-        "customResolutionWidth",
-        "customResolutionHeight",
-        "worldUpscaleFilter",
-        "gameFrameRateCap",
-        "highRefreshRate",
-        "rendererPlugin",
-        "fna3dVersion",
-        "vulkanDriver",
-        "turnipSysmem",
-        "vulkanDiagnostics",
-        "textureMemorySaving",
-        "textureOriginalsOnDisk",
-        "shaderLowPrecision",
-        "glesDiscardTargets",
-    )
-
     private val FRAME_RATE_CAPS = setOf(60, 120, 0)
     private val UPSCALE_FILTERS = setOf("smooth", "crisp", "cas")
     private val MEMORY_MODES = setOf("default", "balanced", "aggressive")
@@ -108,19 +74,55 @@ internal object SettingsTransfer {
         val isCustom = tier == "custom"
 
         val performance = JSONObject()
-        for (key in PERFORMANCE_FIELDS) {
-            if (preferences.has(key)) performance.put(key, cloneValue(preferences.get(key)))
+            .put("performanceProfile", preferences.optString("performanceProfile", "balanced"))
+            .put("managedMemoryMode", preferences.optString("managedMemoryMode", "default"))
+            .put("managedHeapLimitMiB", preferences.optInt("managedHeapLimitMiB", 0))
+            .put("adpfEnabled", preferences.optBoolean("adpfEnabled", true))
+            .put("swappyEnabled", preferences.optBoolean("swappyEnabled", true))
+            .put("modLoadFastPath", preferences.optBoolean("modLoadFastPath", true))
+            .put("backgroundModLoading", preferences.optBoolean("backgroundModLoading", false))
+            .put("gpuHighClock", preferences.optBoolean("gpuHighClock", false))
+            .put(
+                "launchArguments",
+                preferences.optJSONArray("launchArguments")?.let { JSONArray(it.toString()) } ?: JSONArray(),
+            )
+        if (preferences.has("dotnetRuntime")) {
+            performance.put("dotnetRuntime", preferences.optString("dotnetRuntime"))
+        }
+        if (preferences.has("componentRuntime")) {
+            performance.put("componentRuntime", preferences.optString("componentRuntime"))
         }
         if (isCustom) {
-            for (key in CPU_USAGE_FIELDS) {
-                if (preferences.has(key)) performance.put(key, cloneValue(preferences.get(key)))
-            }
+            performance.put("gameCores", preferences.optString("gameCores", "profile"))
+            performance.put("steadyCores", preferences.optBoolean("steadyCores", false))
         }
 
+        val customRes = preferences.optBoolean("customResolutionEnabled", false)
+        val fixed1080 = !customRes && preferences.optBoolean("fixed1080p", false)
         val rendering = JSONObject()
-        for (key in RENDERING_FIELDS) {
-            if (preferences.has(key)) rendering.put(key, cloneValue(preferences.get(key)))
-        }
+            .put("customResolutionEnabled", customRes)
+            .put("fixed1080p", fixed1080)
+            .put("renderResolutionPercent", preferences.optInt("renderResolutionPercent", 100))
+            .put(
+                "customResolutionWidth",
+                preferences.optInt("customResolutionWidth", LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH),
+            )
+            .put(
+                "customResolutionHeight",
+                preferences.optInt("customResolutionHeight", LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT),
+            )
+            .put("worldUpscaleFilter", preferences.optString("worldUpscaleFilter", "smooth"))
+            .put("gameFrameRateCap", preferences.optInt("gameFrameRateCap", 60))
+            .put("highRefreshRate", preferences.optBoolean("highRefreshRate", true))
+            .put("rendererPlugin", preferences.optString("rendererPlugin", "native"))
+            .put("fna3dVersion", preferences.optString("fna3dVersion", Fna3dVersion.CURRENT.id))
+            .put("vulkanDriver", preferences.optString("vulkanDriver", "system"))
+            .put("turnipSysmem", preferences.optBoolean("turnipSysmem", false))
+            .put("vulkanDiagnostics", preferences.optBoolean("vulkanDiagnostics", false))
+            .put("textureMemorySaving", preferences.optBoolean("textureMemorySaving", false))
+            .put("textureOriginalsOnDisk", preferences.optBoolean("textureOriginalsOnDisk", true))
+            .put("shaderLowPrecision", preferences.optBoolean("shaderLowPrecision", false))
+            .put("glesDiscardTargets", preferences.optBoolean("glesDiscardTargets", true))
 
         val effectsOut = JSONObject()
             .put("enabled", mobilePerfEnabled)
@@ -475,7 +477,6 @@ internal object SettingsTransfer {
                 if (RendererSelection.isAvailable(plugin, device.availableRenderers)) {
                     prefPatch.put("rendererPlugin", plugin)
                 } else {
-                    // Defer selection until MainActivity auto-downloads the missing renderer plugin.
                     pendingRenderer = plugin
                 }
             } else if (plugin.isNotEmpty()) {
@@ -512,11 +513,5 @@ internal object SettingsTransfer {
         }
 
         return pendingRenderer
-    }
-
-    private fun cloneValue(value: Any): Any = when (value) {
-        is JSONObject -> JSONObject(value.toString())
-        is JSONArray -> JSONArray(value.toString())
-        else -> value
     }
 }

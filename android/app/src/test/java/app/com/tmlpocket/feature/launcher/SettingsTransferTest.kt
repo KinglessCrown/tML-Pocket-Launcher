@@ -76,7 +76,6 @@ class SettingsTransferTest {
             assertFalse(plan.preferencesPatch.has("gameCores"))
             assertFalse(plan.preferencesPatch.has("steadyCores"))
 
-            // Performance profile, ADPF, Swappy, .NET, GPU clock, and rendering all apply.
             assertEquals("high", plan.preferencesPatch.optString("performanceProfile"))
             assertEquals("11", plan.preferencesPatch.optString("dotnetRuntime"))
             assertEquals("11", plan.preferencesPatch.optString("componentRuntime"))
@@ -86,11 +85,33 @@ class SettingsTransferTest {
             assertEquals(120, plan.preferencesPatch.optInt("gameFrameRateCap"))
             assertEquals(1600, plan.preferencesPatch.optInt("customResolutionWidth"))
 
-            // Missing ANGLE and .NET 11 are queued for auto-download.
             assertEquals("dev.tml.renderer.angle:angle", plan.pendingRendererPlugin)
             assertFalse(plan.preferencesPatch.has("rendererPlugin"))
             assertEquals(listOf("11"), plan.missingDotnetRuntimes)
         }
+    }
+
+    @Test
+    fun defaultPreferencesAreExplicitlyExportedSoImportsResetReceiverOverrides() {
+        val effects = EngineEffectsConfig.preset("mid").put("tier", "mid")
+        val exported = SettingsTransfer.exportPreset(JSONObject(), effects, mobilePerfEnabled = true)
+        val json = JSONObject(exported.json)
+        val perf = json.getJSONObject("performance")
+        val rend = json.getJSONObject("rendering")
+
+        assertEquals("balanced", perf.getString("performanceProfile"))
+        assertEquals(0, perf.getInt("managedHeapLimitMiB"))
+        assertEquals(true, perf.getBoolean("adpfEnabled"))
+        assertEquals(true, perf.getBoolean("swappyEnabled"))
+        assertEquals(false, perf.getBoolean("gpuHighClock"))
+        assertEquals("native", rend.getString("rendererPlugin"))
+        assertEquals("smooth", rend.getString("worldUpscaleFilter"))
+        assertEquals(60, rend.getInt("gameFrameRateCap"))
+        assertEquals(true, rend.getBoolean("highRefreshRate"))
+        assertEquals(false, rend.getBoolean("textureMemorySaving"))
+        assertEquals(true, rend.getBoolean("textureOriginalsOnDisk"))
+        assertEquals(false, rend.getBoolean("shaderLowPrecision"))
+        assertEquals(true, rend.getBoolean("glesDiscardTargets"))
     }
 
     @Test
