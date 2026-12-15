@@ -122,6 +122,9 @@ jobs:
             -alias tml-pocket > /dev/null
           echo "Verified PKCS12 release keystore and 'tml-pocket' alias."
 
+      - name: Install Rust Android targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi
+
       - name: Set up Android SDK, NDK, and CMake
         shell: bash
         run: |
