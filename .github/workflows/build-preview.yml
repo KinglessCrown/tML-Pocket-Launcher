@@ -142,6 +142,42 @@ jobs:
             echo "Using ephemeral CI signing key (no RELEASE_KEYSTORE_BASE64 secret configured)."
           fi
 
+      - name: Patch tML-Pocket-Patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PATCH_EOF'
+          from pathlib import Path
+
+          root = Path("external/tML-Pocket-Patches")
+
+          # 1. Keep FilterManager capturing during active boss fights (Nameless Deity blackhole)
+          gpu_bw = root / "Game/Performance/GpuBandwidthFastPathPatch.cs"
+          gpu_src = gpu_bw.read_text(encoding="utf-8")
+          target_gpu = "    private static bool HasVisibleActiveFilter(FilterManager self)\n    {\n"
+          replacement_gpu = (
+              target_gpu
+              + "        if (Main.CurrentFrameFlags.AnyActiveBossNPC)\n"
+              + "        {\n"
+              + "            return true;\n"
+              + "        }\n\n"
+          )
+          assert target_gpu in gpu_src, "HasVisibleActiveFilter anchor not found"
+          gpu_bw.write_text(gpu_src.replace(target_gpu, replacement_gpu, 1), encoding="utf-8")
+
+          # 2. Skip TickSplit when capped at 60 FPS so HighFPSSupport + Exo Mechs stay clean
+          high_fps = root / "Game/Performance/PerfFixes/HighFpsFramePatch.cs"
+          fps_src = high_fps.read_text(encoding="utf-8")
+          target_fps = "            if (config.SplitTicks)\n            {\n"
+          replacement_fps = (
+              "            bool allowSplitTicks = !string.Equals(capEnv, \"60\", StringComparison.Ordinal);\n"
+              + "            if (config.SplitTicks && allowSplitTicks)\n            {\n"
+          )
+          assert target_fps in fps_src, "config.SplitTicks anchor not found"
+          high_fps.write_text(fps_src.replace(target_fps, replacement_fps, 1), encoding="utf-8")
+          print("Patched GpuBandwidthFastPathPatch.cs and HighFpsFramePatch.cs successfully.")
+          PATCH_EOF
+
       - name: Build arm64-v8a APK
         env:
           TML_REFERENCE_ROOT: ${{ runner.temp }}/tml-ref
