@@ -19,6 +19,9 @@ concurrency:
   group: build-preview-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build-arm64:
     name: Build arm64-v8a APK
@@ -142,6 +145,41 @@ jobs:
             echo "Using ephemeral CI signing key (no RELEASE_KEYSTORE_BASE64 secret configured)."
           fi
 
+      - name: Setup Kindness signing and versionCode
+        shell: bash
+        env:
+          KINDNESS_KEYSTORE_B64: ${{ secrets.KINDNESS_KEYSTORE_B64 }}
+          KINDNESS_KEYSTORE_PASS: ${{ secrets.KINDNESS_KEYSTORE_PASS }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KS_DIR="$HOME/.android/tml-pocket-release"
+          mkdir -p "$KS_DIR"
+          B64="${KINDNESS_KEYSTORE_B64:-${RELEASE_KEYSTORE_BASE64:-}}"
+          PW="${KINDNESS_KEYSTORE_PASS:-${RELEASE_KEYSTORE_PASSWORD:-}}"
+          if [ -n "$B64" ] && [ -n "$PW" ]; then
+            printf '%s' "$B64" | base64 -d > "$KS_DIR/release.p12"
+            printf 'storePassword=%s\n' "$PW" > "$KS_DIR/signing.properties"
+            echo "Persistent Kindness release keystore configured."
+          else
+            echo "::warning::No keystore secret found; APK may not update in-place."
+          fi
+          python3 - <<'VER_EOF'
+          import os, re
+          from pathlib import Path
+          p = Path("android/app/build.gradle.kts")
+          src = p.read_text(encoding="utf-8")
+          run_num = int(os.environ.get("GITHUB_RUN_NUMBER", "1"))
+          def bump(m):
+              new_code = int(m.group(2)) + run_num
+              print(f"Bumped versionCode: {m.group(2)} -> {new_code}")
+              return f"{m.group(1)}{new_code}"
+          updated, n = re.subn(r"(versionCode\s*=\s*)(\d+)", bump, src, count=1)
+          assert n == 1, "versionCode not found in android/app/build.gradle.kts"
+          p.write_text(updated, encoding="utf-8")
+          VER_EOF
+
       - name: Apply Kindness patches
         shell: bash
         run: |
@@ -202,3 +240,29 @@ jobs:
           name: ${{ steps.package.outputs.apk_name }}
           path: ${{ steps.package.outputs.apk_path }}
           retention-days: 14
+
+      - name: Publish Kindness Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK_FILE=$(find . -maxdepth 6 -type f -name "*.apk" ! -name "*-unsigned.apk" -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2- || true)
+          if [ -z "$APK_FILE" ]; then
+            echo "No signed APK found to publish."
+            find android/app/build/outputs/apk -type f 2>/dev/null || true
+            exit 1
+          fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG="kindness-b${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          OUT_APK="tML-Pocket-Kindness-b${GITHUB_RUN_NUMBER}-${SHORT_SHA}-arm64.apk"
+          cp "$APK_FILE" "$OUT_APK"
+          ls -lh "$OUT_APK"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$OUT_APK" --clobber
+          else
+            gh release create "$TAG" "$OUT_APK" \
+              --title "tML Pocket Kindness (Build #${GITHUB_RUN_NUMBER} · ${SHORT_SHA})" \
+              --notes "Side-by-side Kindness arm64-v8a build from preview commit ${SHORT_SHA}." \
+              --prerelease
+          fi
