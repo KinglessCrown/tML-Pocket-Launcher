@@ -821,13 +821,50 @@ class MainActivity : ComponentActivity() {
                     "flagship" -> ui.t("旗舰")
                     else -> ui.t("自定义配置")
                 }
+                val pendingRenderer = res.optString("pendingRendererPlugin").trim()
+                val pendingRendererId = res.optString("pendingRendererId").trim()
+                val pendingRendererPkg = res.optString("pendingRendererPackage").trim()
+                val missingRuntimes = res.optJSONArray("missingDotnetRuntimes")?.libraryStrings().orEmpty()
                 val noteCount = res.optJSONArray("notes")?.length() ?: 0
-                val msg = if (noteCount > 0) {
-                    ui.t("已导入配置（{tier}），部分不兼容项已自动适配本机。").replace("{tier}", tierLabel)
-                } else {
-                    ui.t("已导入配置（{tier}），下次启动游戏生效。").replace("{tier}", tierLabel)
+                val hasDownloads = pendingRenderer.isNotEmpty() || missingRuntimes.isNotEmpty()
+                val msg = when {
+                    hasDownloads -> ui.t("已导入配置（{tier}），正在自动下载缺失组件…").replace("{tier}", tierLabel)
+                    noteCount > 0 -> ui.t("已导入配置（{tier}），部分不兼容项已自动适配本机。").replace("{tier}", tierLabel)
+                    else -> ui.t("已导入配置（{tier}），下次启动游戏生效。").replace("{tier}", tierLabel)
                 }
                 ui.notify(msg)
+                if (pendingRenderer.isNotEmpty()) {
+                    val label = pendingRendererId.ifBlank { pendingRenderer }
+                    try {
+                        ui.request(
+                            "renderers.download",
+                            params(
+                                "id" to pendingRendererId,
+                                "packageName" to pendingRendererPkg,
+                                "selectIdentity" to pendingRenderer,
+                            ),
+                        )
+                        ui.notify(ui.t("已自动下载并启用渲染器：{name}").replace("{name}", label))
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        val detail = error.localizedMessage ?: ui.t("下载失败")
+                        ui.notify(ui.t("渲染器 {name} 自动下载失败：{detail}").replace("{name}", label).replace("{detail}", detail))
+                    }
+                }
+                for (major in missingRuntimes) {
+                    val op = if (major == "11") "runtime.download11" else "runtime.download10"
+                    try {
+                        ui.notify(ui.t("正在自动下载 .NET {version} 运行时…").replace("{version}", major))
+                        ui.request(op, params("selectAfterInstall" to false))
+                        ui.notify(ui.t("已安装 .NET {version} 运行时").replace("{version}", major))
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        val detail = error.localizedMessage ?: ui.t("下载失败")
+                        ui.notify(ui.t(".NET {version} 自动下载失败：{detail}").replace("{version}", major).replace("{detail}", detail))
+                    }
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

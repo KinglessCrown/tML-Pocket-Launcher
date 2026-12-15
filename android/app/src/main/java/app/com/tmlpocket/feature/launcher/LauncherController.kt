@@ -685,6 +685,15 @@ internal class LauncherController(private val context: Context) {
                     val memInfo = readMemoryInfo()
                     val totalBytes = memInfo.totalMem.coerceAtLeast(0L)
                     val recommended = recommendedEngineTier(memInfo)
+                    val supportedRuntimes = DotnetRuntime.supported.map { it.major }.toSet()
+                    val installedRuntimes = DotnetRuntime.supported.filter { rt ->
+                        when (rt) {
+                            DotnetRuntime.NET10 -> AssetBootstrap.net10Installed(context)
+                            DotnetRuntime.NET11_ARM64 -> AssetBootstrap.net11Installed(context)
+                            else -> AssetBootstrap.isRuntimeAvailable(context, rt)
+                        }
+                    }.map { it.major }.toSet()
+                    val downloadableRuntimes = DotnetRuntime.supported.filter { it.downloadable }.map { it.major }.toSet()
                     val capabilities = SettingsTransfer.DeviceCapabilities(
                         is64Bit = android.os.Process.is64Bit(),
                         safeMaxHeapLimitMiB = GameRuntime.safeMaxManagedHeapLimitMiB(totalBytes),
@@ -693,6 +702,9 @@ internal class LauncherController(private val context: Context) {
                         availableRenderers = rendererOptions.map { it.identity }.toSet(),
                         customVulkanSupported = TurnipDriver.compatible,
                         installedVulkanDrivers = ImportedVulkanDrivers(context).list().map { it.id }.toSet(),
+                        supportedDotnetRuntimes = supportedRuntimes,
+                        installedDotnetRuntimes = installedRuntimes,
+                        downloadableDotnetRuntimes = downloadableRuntimes,
                         recommendedEngineTier = recommended,
                     )
                     val plan = SettingsTransfer.parseImport(rawJson, capabilities)
@@ -721,9 +733,16 @@ internal class LauncherController(private val context: Context) {
                             data.put("patches", patches.list())
                         }
                     }
+                    val pendingRenderer = plan.pendingRendererPlugin.orEmpty()
+                    val pendingRendererPackage = if (":" in pendingRenderer) pendingRenderer.substringBefore(":") else ""
+                    val pendingRendererId = if (":" in pendingRenderer) pendingRenderer.substringAfter(":") else pendingRenderer
                     JSONObject()
                         .put("tier", plan.tier)
                         .put("cpuUsageApplied", plan.cpuUsageApplied)
+                        .put("pendingRendererPlugin", pendingRenderer)
+                        .put("pendingRendererPackage", pendingRendererPackage)
+                        .put("pendingRendererId", pendingRendererId)
+                        .put("missingDotnetRuntimes", JSONArray(plan.missingDotnetRuntimes))
                         .put("notes", JSONArray(plan.notes))
                 })
                 emit()
@@ -773,20 +792,33 @@ internal class LauncherController(private val context: Context) {
             }
             "renderers.download" -> {
                 val targetId = params.optString("id").trim()
+                val targetPackage = params.optString("packageName").trim()
+                val selectIdentity = params.optString("selectIdentity").trim()
                 val downloadAll = params.optBoolean("all", false)
                 if (!closed) {
                     rendererDownloadWorker.execute {
                         val result = runCatching {
-                            val catalog = rendererDownloader.fetchCatalog(forceRefresh = false) { closed }
+                            var catalog = rendererDownloader.fetchCatalog(forceRefresh = false) { closed }
                             remoteRendererCatalog = catalog
                             val installedIds = rendererOptions.map { it.rendererId.lowercase() }.toSet()
-                            val queue = if (downloadAll) {
+                            fun findPlugin(list: List<RemoteRendererPlugin>): RemoteRendererPlugin? =
+                                list.firstOrNull {
+                                    (targetId.isNotEmpty() && it.id.equals(targetId, ignoreCase = true)) ||
+                                        (targetPackage.isNotEmpty() && it.packageName.equals(targetPackage, ignoreCase = true))
+                                }
+                            var queue = if (downloadAll) {
                                 catalog.filter { it.id.lowercase() !in installedIds }
                             } else {
-                                listOfNotNull(catalog.firstOrNull { it.id.equals(targetId, ignoreCase = true) })
+                                listOfNotNull(findPlugin(catalog))
+                            }
+                            if (!downloadAll && queue.isEmpty()) {
+                                catalog = rendererDownloader.fetchCatalog(forceRefresh = true) { closed }
+                                remoteRendererCatalog = catalog
+                                queue = listOfNotNull(findPlugin(catalog))
                             }
                             check(queue.isNotEmpty()) { if (downloadAll) "所有渲染器插件均已下载" else "未找到对应的渲染器插件" }
                             val installed = mutableListOf<String>()
+                            var selectedIdentity = ""
                             for (plugin in queue) {
                                 if (closed) throw InterruptedIOException("已取消")
                                 rendererDownloadProgress[plugin.id] = 0
@@ -807,12 +839,32 @@ internal class LauncherController(private val context: Context) {
                                     }
                                     installed += option.displayName
                                     refreshDiscoveredRenderers()
+                                    if (selectIdentity.isNotEmpty()) {
+                                        val matched = rendererOptions.firstOrNull { it.identity.equals(selectIdentity, ignoreCase = true) }
+                                            ?: rendererOptions.firstOrNull { it.identity.equals(option.identity, ignoreCase = true) }
+                                            ?: rendererOptions.firstOrNull {
+                                                it.rendererId.equals(plugin.id, ignoreCase = true) ||
+                                                    it.packageName.equals(plugin.packageName, ignoreCase = true)
+                                            }
+                                        if (matched != null) {
+                                            preferencesVersion.incrementAndGet()
+                                            try {
+                                                settings.save(JSONObject().put("rendererPlugin", matched.identity))
+                                                    .also { cachedPreferences = it }
+                                                selectedIdentity = matched.identity
+                                            } finally {
+                                                preferencesVersion.incrementAndGet()
+                                            }
+                                        }
+                                    }
                                 } finally {
                                     rendererDownloadProgress.remove(plugin.id)
                                     main.post { if (!closed) emit() }
                                 }
                             }
-                            JSONObject().put("installed", JSONArray(installed))
+                            JSONObject()
+                                .put("installed", JSONArray(installed))
+                                .put("selectedIdentity", selectedIdentity)
                         }
                         main.post {
                             if (!closed) {

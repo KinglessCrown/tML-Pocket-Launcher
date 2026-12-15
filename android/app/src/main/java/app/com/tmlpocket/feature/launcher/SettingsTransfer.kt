@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher
 
+import app.com.tmlpocket.core.runtime.DotnetRuntime
 import app.com.tmlpocket.feature.patches.PatchRepository
 import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.feature.renderers.RendererSelection
@@ -8,32 +9,38 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Versioned JSON import/export for Performance, Game Rendering, and Game Effects presets.
+ * Versioned JSON import/export for Performance, Game Rendering, Advanced, and Game Effects presets.
  *
- * Built-in effect tiers (low / mid / high / flagship) never export or modify CPU usage settings
- * (performanceProfile, cpuScheduling, gameCores, steadyCores, adpfEnabled, gpuHighClock).
- * Only custom presets export and restore CPU usage settings alongside custom PerfConfig overrides.
+ * Built-in effect tiers (low / mid / high / flagship) never export or modify CPU core usage
+ * settings (gameCores, steadyCores). Only custom presets export and apply CPU core settings
+ * alongside custom PerfConfig.json overrides.
+ *
+ * Missing downloadable renderer plugins (e.g. ANGLE, DXVK, GL4ES, MobileGlues, MobileGL) and
+ * missing .NET runtimes (10 / 11) are returned as pending downloads so import can fetch them
+ * automatically.
  */
 internal object SettingsTransfer {
     const val SCHEMA = "tml-pocket-settings-v1"
-    const val VERSION = 1
+    const val VERSION = 2
     const val MAX_IMPORT_BYTES = 512 * 1024
 
+    /** CPU core usage fields: strictly custom-tier only. */
     val CPU_USAGE_FIELDS = setOf(
-        "performanceProfile",
-        "cpuScheduling",
         "gameCores",
         "steadyCores",
-        "adpfEnabled",
-        "gpuHighClock",
     )
 
-    private val NON_CPU_PERFORMANCE_FIELDS = listOf(
+    private val PERFORMANCE_FIELDS = listOf(
+        "performanceProfile",
+        "dotnetRuntime",
+        "componentRuntime",
         "managedMemoryMode",
         "managedHeapLimitMiB",
+        "adpfEnabled",
         "swappyEnabled",
         "modLoadFastPath",
         "backgroundModLoading",
+        "gpuHighClock",
         "launchArguments",
     )
 
@@ -69,6 +76,9 @@ internal object SettingsTransfer {
         val availableRenderers: Set<String>,
         val customVulkanSupported: Boolean,
         val installedVulkanDrivers: Set<String>,
+        val supportedDotnetRuntimes: Set<String>,
+        val installedDotnetRuntimes: Set<String>,
+        val downloadableDotnetRuntimes: Set<String>,
         val recommendedEngineTier: String,
     )
 
@@ -84,6 +94,8 @@ internal object SettingsTransfer {
         val mobilePerfEnabled: Boolean?,
         val tier: String,
         val cpuUsageApplied: Boolean,
+        val pendingRendererPlugin: String?,
+        val missingDotnetRuntimes: List<String>,
         val notes: List<String>,
     )
 
@@ -96,7 +108,7 @@ internal object SettingsTransfer {
         val isCustom = tier == "custom"
 
         val performance = JSONObject()
-        for (key in NON_CPU_PERFORMANCE_FIELDS) {
+        for (key in PERFORMANCE_FIELDS) {
             if (preferences.has(key)) performance.put(key, cloneValue(preferences.get(key)))
         }
         if (isCustom) {
@@ -152,6 +164,8 @@ internal object SettingsTransfer {
                 mobilePerfEnabled = true,
                 tier = detected,
                 cpuUsageApplied = false,
+                pendingRendererPlugin = null,
+                missingDotnetRuntimes = emptyList(),
                 notes = emptyList(),
             )
         }
@@ -168,6 +182,7 @@ internal object SettingsTransfer {
 
         val notes = mutableListOf<String>()
         val prefPatch = JSONObject()
+        val missingRuntimes = linkedSetOf<String>()
 
         val effectsTier = determineImportTier(root, effectsIn)
         val isCustom = effectsTier == "custom"
@@ -188,17 +203,25 @@ internal object SettingsTransfer {
 
         var cpuUsageApplied = false
         if (perfIn != null) {
-            applyNonCpuPerformance(perfIn, prefPatch, device, notes)
+            applyPerformance(perfIn, prefPatch, device, missingRuntimes, notes)
             if (isCustom) {
                 cpuUsageApplied = applyCustomCpuUsage(perfIn, prefPatch, device, notes)
             }
         }
 
-        if (renderIn != null) {
+        val pendingRenderer = if (renderIn != null) {
             applyRendering(renderIn, prefPatch, device, notes)
+        } else {
+            null
         }
 
-        require(prefPatch.length() > 0 || effectsPatch != null || mobilePerfEnabled != null) {
+        require(
+            prefPatch.length() > 0 ||
+                effectsPatch != null ||
+                mobilePerfEnabled != null ||
+                pendingRenderer != null ||
+                missingRuntimes.isNotEmpty(),
+        ) {
             "配置文件中未包含可导入的设置项"
         }
 
@@ -208,6 +231,8 @@ internal object SettingsTransfer {
             mobilePerfEnabled = mobilePerfEnabled,
             tier = effectsTier,
             cpuUsageApplied = cpuUsageApplied,
+            pendingRendererPlugin = pendingRenderer,
+            missingDotnetRuntimes = missingRuntimes.toList(),
             notes = notes,
         )
     }
@@ -266,12 +291,49 @@ internal object SettingsTransfer {
         return out
     }
 
-    private fun applyNonCpuPerformance(
+    private fun applyPerformance(
         perfIn: JSONObject,
         prefPatch: JSONObject,
         device: DeviceCapabilities,
+        missingRuntimes: MutableSet<String>,
         notes: MutableList<String>,
     ) {
+        val profile = perfIn.optString("performanceProfile")
+        if (profile in LauncherSettings.PERFORMANCE_PROFILES) {
+            prefPatch.put("performanceProfile", profile)
+        } else {
+            val sched = perfIn.optString("cpuScheduling")
+            if (sched == "system" || sched == "performance") {
+                prefPatch.put("performanceProfile", if (sched == "performance") "high" else "balanced")
+            }
+        }
+
+        if (perfIn.has("dotnetRuntime") && perfIn.opt("dotnetRuntime") is String) {
+            val major = perfIn.optString("dotnetRuntime").trim()
+            if (major in device.supportedDotnetRuntimes) {
+                prefPatch.put("dotnetRuntime", major)
+                if (major !in device.installedDotnetRuntimes && major in device.downloadableDotnetRuntimes) {
+                    missingRuntimes.add(major)
+                }
+            } else if (major.isNotEmpty()) {
+                notes.add("dotnet-unsupported")
+            }
+        }
+
+        if (perfIn.has("componentRuntime") && perfIn.opt("componentRuntime") is String) {
+            val comp = perfIn.optString("componentRuntime").trim()
+            when {
+                comp == DotnetRuntime.FOLLOW_GAME -> prefPatch.put("componentRuntime", comp)
+                comp in device.supportedDotnetRuntimes -> {
+                    prefPatch.put("componentRuntime", comp)
+                    if (comp !in device.installedDotnetRuntimes && comp in device.downloadableDotnetRuntimes) {
+                        missingRuntimes.add(comp)
+                    }
+                }
+                comp.isNotEmpty() -> notes.add("component-runtime-unsupported")
+            }
+        }
+
         val memMode = perfIn.optString("managedMemoryMode")
         if (memMode in MEMORY_MODES) prefPatch.put("managedMemoryMode", memMode)
 
@@ -290,9 +352,18 @@ internal object SettingsTransfer {
             }
         }
 
-        for (key in listOf("swappyEnabled", "modLoadFastPath", "backgroundModLoading")) {
+        for (key in listOf("adpfEnabled", "swappyEnabled", "modLoadFastPath", "backgroundModLoading")) {
             if (perfIn.has(key) && perfIn.opt(key) is Boolean) {
                 prefPatch.put(key, perfIn.optBoolean(key))
+            }
+        }
+
+        if (perfIn.has("gpuHighClock") && perfIn.opt("gpuHighClock") is Boolean) {
+            val wantsHighClock = perfIn.optBoolean("gpuHighClock")
+            if (!wantsHighClock || device.kgslAvailable) {
+                prefPatch.put("gpuHighClock", wantsHighClock)
+            } else {
+                notes.add("kgsl-unavailable")
             }
         }
 
@@ -314,17 +385,6 @@ internal object SettingsTransfer {
         notes: MutableList<String>,
     ): Boolean {
         var applied = false
-        val profile = perfIn.optString("performanceProfile")
-        if (profile in LauncherSettings.PERFORMANCE_PROFILES) {
-            prefPatch.put("performanceProfile", profile)
-            applied = true
-        } else {
-            val sched = perfIn.optString("cpuScheduling")
-            if (sched == "system" || sched == "performance") {
-                prefPatch.put("cpuScheduling", sched)
-                applied = true
-            }
-        }
 
         if (perfIn.has("gameCores") && perfIn.opt("gameCores") is String) {
             val rawCores = perfIn.optString("gameCores").trim()
@@ -348,21 +408,9 @@ internal object SettingsTransfer {
             }
         }
 
-        for (key in listOf("steadyCores", "adpfEnabled")) {
-            if (perfIn.has(key) && perfIn.opt(key) is Boolean) {
-                prefPatch.put(key, perfIn.optBoolean(key))
-                applied = true
-            }
-        }
-
-        if (perfIn.has("gpuHighClock") && perfIn.opt("gpuHighClock") is Boolean) {
-            val wantsHighClock = perfIn.optBoolean("gpuHighClock")
-            if (!wantsHighClock || device.kgslAvailable) {
-                prefPatch.put("gpuHighClock", wantsHighClock)
-                applied = true
-            } else {
-                notes.add("kgsl-unavailable")
-            }
+        if (perfIn.has("steadyCores") && perfIn.opt("steadyCores") is Boolean) {
+            prefPatch.put("steadyCores", perfIn.optBoolean("steadyCores"))
+            applied = true
         }
 
         return applied
@@ -373,7 +421,7 @@ internal object SettingsTransfer {
         prefPatch: JSONObject,
         device: DeviceCapabilities,
         notes: MutableList<String>,
-    ) {
+    ): String? {
         val customEn = renderIn.optBoolean("customResolutionEnabled", false)
         val fixed1080 = renderIn.optBoolean("fixed1080p", false)
         val hasRes = renderIn.has("customResolutionEnabled") ||
@@ -420,13 +468,17 @@ internal object SettingsTransfer {
         val engine = Fna3dVersion.find(renderIn.optString("fna3dVersion"))
         if (engine != null) prefPatch.put("fna3dVersion", engine.id)
 
+        var pendingRenderer: String? = null
         if (renderIn.has("rendererPlugin") && renderIn.opt("rendererPlugin") is String) {
-            val plugin = renderIn.optString("rendererPlugin")
-            if (RendererSelection.isValidIdentity(plugin) &&
-                RendererSelection.isAvailable(plugin, device.availableRenderers)
-            ) {
-                prefPatch.put("rendererPlugin", plugin)
-            } else {
+            val plugin = renderIn.optString("rendererPlugin").trim()
+            if (RendererSelection.isValidIdentity(plugin)) {
+                if (RendererSelection.isAvailable(plugin, device.availableRenderers)) {
+                    prefPatch.put("rendererPlugin", plugin)
+                } else {
+                    // Defer selection until MainActivity auto-downloads the missing renderer plugin.
+                    pendingRenderer = plugin
+                }
+            } else if (plugin.isNotEmpty()) {
                 prefPatch.put("rendererPlugin", "native")
                 notes.add("renderer-fallback")
             }
@@ -458,6 +510,8 @@ internal object SettingsTransfer {
                 prefPatch.put(key, renderIn.optBoolean(key))
             }
         }
+
+        return pendingRenderer
     }
 
     private fun cloneValue(value: Any): Any = when (value) {

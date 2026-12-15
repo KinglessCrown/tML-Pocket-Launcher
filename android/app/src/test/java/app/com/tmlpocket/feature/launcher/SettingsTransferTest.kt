@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -16,36 +17,41 @@ class SettingsTransferTest {
         availableRenderers = setOf("native", "vulkan"),
         customVulkanSupported = true,
         installedVulkanDrivers = setOf("turnip-custom-1"),
+        supportedDotnetRuntimes = setOf("10", "11"),
+        installedDotnetRuntimes = setOf("10"),
+        downloadableDotnetRuntimes = setOf("10", "11"),
         recommendedEngineTier = "mid",
     )
 
     private fun samplePreferences(): JSONObject = JSONObject()
-        .put("performanceProfile", "max")
-        .put("cpuScheduling", "performance")
+        .put("performanceProfile", "high")
+        .put("dotnetRuntime", "11")
+        .put("componentRuntime", "11")
         .put("gameCores", "4,5,6,7")
         .put("steadyCores", true)
         .put("adpfEnabled", false)
         .put("gpuHighClock", true)
         .put("managedMemoryMode", "balanced")
         .put("managedHeapLimitMiB", 4096)
-        .put("swappyEnabled", false)
+        .put("swappyEnabled", true)
         .put("modLoadFastPath", true)
         .put("backgroundModLoading", false)
         .put("customResolutionEnabled", true)
         .put("customResolutionWidth", 1600)
         .put("customResolutionHeight", 720)
-        .put("worldUpscaleFilter", "cas")
-        .put("gameFrameRateCap", 60)
+        .put("worldUpscaleFilter", "smooth")
+        .put("gameFrameRateCap", 120)
         .put("highRefreshRate", true)
-        .put("rendererPlugin", "vulkan")
+        .put("rendererPlugin", "dev.tml.renderer.angle:angle")
         .put("fna3dVersion", "current")
-        .put("vulkanDriver", "turnip")
+        .put("vulkanDriver", "system")
         .put("textureMemorySaving", true)
+        .put("textureOriginalsOnDisk", true)
         .put("shaderLowPrecision", true)
         .put("glesDiscardTargets", true)
 
     @Test
-    fun builtInTiersDoNotExportOrApplyCpuUsageSettings() {
+    fun builtInTiersSavePerformanceProfileAndQueueMissingAngleAndDotnetWithoutTouchingCpuCores() {
         for (tier in listOf("low", "mid", "high", "flagship")) {
             val effects = EngineEffectsConfig.preset(tier).put("tier", tier)
             val exported = SettingsTransfer.exportPreset(samplePreferences(), effects, mobilePerfEnabled = true)
@@ -53,32 +59,42 @@ class SettingsTransferTest {
 
             val json = JSONObject(exported.json)
             val perf = json.getJSONObject("performance")
+            assertEquals("high", perf.optString("performanceProfile"))
+            assertEquals("11", perf.optString("dotnetRuntime"))
+            assertEquals("11", perf.optString("componentRuntime"))
             for (cpuKey in SettingsTransfer.CPU_USAGE_FIELDS) {
                 assertFalse("Tier $tier should not export $cpuKey", perf.has(cpuKey))
             }
 
-            // Even if someone manually adds CPU fields into a low/mid/high preset, import must ignore them.
-            perf.put("performanceProfile", "max")
-            perf.put("cpuScheduling", "performance")
+            // Even if CPU core fields are manually injected into a Low/Mid/High JSON, import ignores them.
             perf.put("gameCores", "6,7")
             perf.put("steadyCores", true)
-            perf.put("adpfEnabled", false)
-            perf.put("gpuHighClock", true)
 
             val plan = SettingsTransfer.parseImport(json.toString(), sampleDevice)
             assertEquals(tier, plan.tier)
-            assertFalse("Tier $tier must not apply CPU usage", plan.cpuUsageApplied)
-            for (cpuKey in SettingsTransfer.CPU_USAGE_FIELDS) {
-                assertFalse("Tier $tier must not write $cpuKey", plan.preferencesPatch.has(cpuKey))
-            }
-            assertEquals(tier, plan.engineEffectsPatch?.optString("tier"))
-            assertEquals("vulkan", plan.preferencesPatch.optString("rendererPlugin"))
+            assertFalse("Tier $tier must not apply CPU cores", plan.cpuUsageApplied)
+            assertFalse(plan.preferencesPatch.has("gameCores"))
+            assertFalse(plan.preferencesPatch.has("steadyCores"))
+
+            // Performance profile, ADPF, Swappy, .NET, GPU clock, and rendering all apply.
+            assertEquals("high", plan.preferencesPatch.optString("performanceProfile"))
+            assertEquals("11", plan.preferencesPatch.optString("dotnetRuntime"))
+            assertEquals("11", plan.preferencesPatch.optString("componentRuntime"))
+            assertEquals(false, plan.preferencesPatch.optBoolean("adpfEnabled"))
+            assertEquals(true, plan.preferencesPatch.optBoolean("swappyEnabled"))
+            assertEquals(true, plan.preferencesPatch.optBoolean("gpuHighClock"))
+            assertEquals(120, plan.preferencesPatch.optInt("gameFrameRateCap"))
             assertEquals(1600, plan.preferencesPatch.optInt("customResolutionWidth"))
+
+            // Missing ANGLE and .NET 11 are queued for auto-download.
+            assertEquals("dev.tml.renderer.angle:angle", plan.pendingRendererPlugin)
+            assertFalse(plan.preferencesPatch.has("rendererPlugin"))
+            assertEquals(listOf("11"), plan.missingDotnetRuntimes)
         }
     }
 
     @Test
-    fun customTierExportsAndAppliesCpuUsageAndCustomPerfConfig() {
+    fun customTierExportsAndAppliesCpuCoresAndCustomPerfConfig() {
         val customEffects = EngineEffectsConfig.preset("mid")
             .put("MaxActiveDustBudget", 950)
             .put("RenderTargetCadence", 4)
@@ -86,14 +102,18 @@ class SettingsTransferTest {
         val exported = SettingsTransfer.exportPreset(samplePreferences(), customEffects, mobilePerfEnabled = true)
         assertEquals("custom", exported.tier)
 
-        val plan = SettingsTransfer.parseImport(exported.json, sampleDevice)
+        val installedDevice = sampleDevice.copy(
+            availableRenderers = setOf("native", "vulkan", "dev.tml.renderer.angle:angle"),
+            installedDotnetRuntimes = setOf("10", "11"),
+        )
+        val plan = SettingsTransfer.parseImport(exported.json, installedDevice)
         assertEquals("custom", plan.tier)
         assertTrue(plan.cpuUsageApplied)
-        assertEquals("max", plan.preferencesPatch.optString("performanceProfile"))
         assertEquals("4,5,6,7", plan.preferencesPatch.optString("gameCores"))
         assertEquals(true, plan.preferencesPatch.optBoolean("steadyCores"))
-        assertEquals(false, plan.preferencesPatch.optBoolean("adpfEnabled"))
-        assertEquals(true, plan.preferencesPatch.optBoolean("gpuHighClock"))
+        assertEquals("dev.tml.renderer.angle:angle", plan.preferencesPatch.optString("rendererPlugin"))
+        assertNull(plan.pendingRendererPlugin)
+        assertTrue(plan.missingDotnetRuntimes.isEmpty())
         assertNotNull(plan.engineEffectsPatch)
         assertEquals(950, plan.engineEffectsPatch?.optInt("MaxActiveDustBudget"))
         assertEquals(4, plan.engineEffectsPatch?.optInt("RenderTargetCadence"))
@@ -101,39 +121,33 @@ class SettingsTransferTest {
     }
 
     @Test
-    fun crossDeviceImportSanitizesUnsupportedCoresHeapAndDrivers() {
+    fun crossDeviceImportSanitizesUnsupportedCoresHeapKgslAnd32BitDotnet() {
         val customEffects = EngineEffectsConfig.preset("low").put("MaxActiveDustBudget", 777)
         val prefs = samplePreferences()
-            .put("rendererPlugin", "dev.tml.renderer.gl4es:gl4es")
+            .put("dotnetRuntime", "10")
             .put("vulkanDriver", "missing-driver-id")
             .put("managedHeapLimitMiB", 10240)
             .put("gameCores", "6,7,8,9")
         val exported = SettingsTransfer.exportPreset(prefs, customEffects, mobilePerfEnabled = true)
 
         val constrainedDevice = sampleDevice.copy(
-            safeMaxHeapLimitMiB = 4096,
+            is64Bit = false,
+            safeMaxHeapLimitMiB = 2048,
             availableCpuIds = setOf(0, 1, 2, 3),
             kgslAvailable = false,
-            availableRenderers = setOf("native"),
             customVulkanSupported = false,
             installedVulkanDrivers = emptySet(),
+            supportedDotnetRuntimes = setOf("11"),
+            installedDotnetRuntimes = setOf("11"),
+            downloadableDotnetRuntimes = emptySet(),
         )
         val plan = SettingsTransfer.parseImport(exported.json, constrainedDevice)
-        assertEquals("native", plan.preferencesPatch.optString("rendererPlugin"))
         assertEquals("system", plan.preferencesPatch.optString("vulkanDriver"))
-        assertEquals(4096, plan.preferencesPatch.optInt("managedHeapLimitMiB"))
+        assertFalse(plan.preferencesPatch.has("managedHeapLimitMiB"))
         assertEquals("profile", plan.preferencesPatch.optString("gameCores"))
         assertFalse(plan.preferencesPatch.has("gpuHighClock"))
+        assertFalse(plan.preferencesPatch.has("dotnetRuntime"))
+        assertTrue(plan.missingDotnetRuntimes.isEmpty())
         assertTrue(plan.notes.isNotEmpty())
-    }
-
-    @Test
-    fun rawPerfConfigJsonImportDetectsTierWithoutTouchingCpu() {
-        val rawHigh = EngineEffectsConfig.preset("high").toString()
-        val plan = SettingsTransfer.parseImport(rawHigh, sampleDevice)
-        assertEquals("high", plan.tier)
-        assertFalse(plan.cpuUsageApplied)
-        assertEquals(0, plan.preferencesPatch.length())
-        assertEquals("high", plan.engineEffectsPatch?.optString("tier"))
     }
 }

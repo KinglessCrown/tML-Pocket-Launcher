@@ -45,7 +45,7 @@ internal object RustSettingsPacker {
         SearchHit("游戏渲染", "渲染模式", "OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件", "renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
         SearchHit("性能与运行", ".NET 堆内存上限", "自定义 CoreCLR 托管堆内存上限（仅 64 位）", "heap limit ram allocator memory xmx dotnet coreclr"),
         SearchHit("性能与运行", "游戏特效与流畅度", "按手机配置选择低配、中配、高配或旗舰，自定义粒子上限、光照速度与流畅度开关", "game effects speed preset low mid high flagship particles dust lighting thermal cull custom perfconfig", flag = "effects"),
-        SearchHit("性能与运行", "导入 / 导出性能与渲染配置", "导出或导入性能、游戏渲染与特效预设（低配/中配/高配不改动 CPU 调度，仅自定义模式包含 CPU 配置）", "import export settings preset json performance rendering low mid high flagship custom backup share"),
+        SearchHit("性能与运行", "导入 / 导出性能与渲染配置", "导出或导入性能模式、.NET、游戏渲染与特效预设（自动下载缺失渲染器与 .NET，仅自定义包含 CPU 核心）", "import export settings preset json performance rendering dotnet angle low mid high flagship custom backup share"),
         SearchHit("性能与运行", "设备与内存信息", "查看机型、内存与模组负载，并提供建议内存配置", "device model specs ram memory mods recommended", flag = "adv"),
         SearchHit("性能与运行", ".NET 内存回收", "调整 CoreCLR 垃圾回收频率，缓解低内存设备闪退", "gc memory ram oom dotnet managed", flag = "adv"),
         SearchHit("性能与运行", "ADPF 性能提示", "向系统报告帧耗时与游戏状态，关闭可恢复系统默认调度", "adpf performance hint game state clock cpu throttle", flag = "adv"),
@@ -445,7 +445,7 @@ internal object RustSettingsPacker {
         transferPanel.blocks.add(
             BlockOut.ActionRow(
                 title = ui.t("性能与游戏渲染预设"),
-                detail = ui.t("导入或导出当前渲染、内存与特效预设（低配 / 中配 / 高配不改动 CPU 配置，仅自定义档位包含 CPU 设置）。"),
+                detail = ui.t("导入或导出性能模式、.NET、渲染与特效预设（低配 / 中配 / 高配不改动 CPU 核心，缺失的渲染器与 .NET 将自动下载）。"),
                 icon = 30,
                 badge = tierLabel,
                 buttons = listOf(
