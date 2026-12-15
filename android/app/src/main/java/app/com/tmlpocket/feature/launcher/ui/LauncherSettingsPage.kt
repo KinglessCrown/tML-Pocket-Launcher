@@ -2099,9 +2099,9 @@ private fun AboutSection(ui: LauncherUi) {
         Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             LauncherAppIconBadge(ui, Modifier.size(48.dp))
             Column {
-                Text(if (BuildConfig.IS_PREVIEW) "tML Pocket Preview" else "tML Pocket Launcher", style = MaterialTheme.typography.titleMedium)
+                Text(if (BuildConfig.IS_PREVIEW) "tML Pocket Kindness" else "tML Pocket Launcher", style = MaterialTheme.typography.titleMedium)
                 Text(ui.t("在 Android 上玩 tModLoader。导入自己的 Terraria 资源，为不同玩法建立实例，各自保存角色、世界、模组和触控布局。"), fontSize = 12.sp)
-                SettingsBadge("Android · ${BuildConfig.VERSION_NAME}${if (BuildConfig.IS_PREVIEW) "-preview" else ""}")
+                SettingsBadge("Android · ${BuildConfig.VERSION_NAME}${if (BuildConfig.IS_PREVIEW) "-kindness" else ""}")
             }
         }
         ReleaseChannelSection(ui)
