@@ -11,7 +11,7 @@
     <string name="game_exit_before_first_frame">The game runtime exited before showing its first frame: %1$s</string>
     <string name="game_exit_to_switch_layout">Exit the running game before switching instances or layout packs.</string>
     <string name="app_name">tML Pocket Launcher</string>
-    <string name="app_name_preview">tML Pocket Preview</string>
+    <string name="app_name_preview">tML Pocket Kindness</string>
     <string name="app_name_infer">tML Pocket Launcher Infer</string>
     <string name="launch_ready">Getting ready</string>
     <string name="launch_pe_read">Reading Terraria PE textures…</string>
