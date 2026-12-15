@@ -664,6 +664,71 @@ internal class LauncherController(private val context: Context) {
                 emit()
                 return
             }
+            "settings.exportPreset" -> {
+                reply(runCatching {
+                    val prefs = currentPreferences()
+                    val recommended = recommendedEngineTier()
+                    val effects = EngineEffectsConfig.read(gameStorage.userData(), recommended)
+                    val mobilePerfOn = "mobile-perf" in patches.enabledBuiltinIds()
+                    val exported = SettingsTransfer.exportPreset(prefs, effects, mobilePerfOn)
+                    JSONObject()
+                        .put("json", exported.json)
+                        .put("fileName", exported.fileName)
+                        .put("tier", exported.tier)
+                })
+                return
+            }
+            "settings.importPreset" -> {
+                reply(runCatching {
+                    check(!busy) { "已有任务正在执行，请等待或取消" }
+                    val rawJson = params.getString("json")
+                    val memInfo = readMemoryInfo()
+                    val totalBytes = memInfo.totalMem.coerceAtLeast(0L)
+                    val recommended = recommendedEngineTier(memInfo)
+                    val capabilities = SettingsTransfer.DeviceCapabilities(
+                        is64Bit = android.os.Process.is64Bit(),
+                        safeMaxHeapLimitMiB = GameRuntime.safeMaxManagedHeapLimitMiB(totalBytes),
+                        availableCpuIds = cpuIds.toSet(),
+                        kgslAvailable = hasKgsl,
+                        availableRenderers = rendererOptions.map { it.identity }.toSet(),
+                        customVulkanSupported = TurnipDriver.compatible,
+                        installedVulkanDrivers = ImportedVulkanDrivers(context).list().map { it.id }.toSet(),
+                        recommendedEngineTier = recommended,
+                    )
+                    val plan = SettingsTransfer.parseImport(rawJson, capabilities)
+                    if (plan.preferencesPatch.length() > 0) {
+                        preferencesVersion.incrementAndGet()
+                        try {
+                            settings.save(plan.preferencesPatch).also {
+                                cachedPreferences = it
+                                if (plan.preferencesPatch.has("vulkanDriver")) {
+                                    TurnipDriver.clearCrashFallback(context, plan.preferencesPatch.getString("vulkanDriver"))
+                                }
+                            }
+                        } finally {
+                            preferencesVersion.incrementAndGet()
+                        }
+                    }
+                    if (plan.engineEffectsPatch != null) {
+                        val savedEffects = EngineEffectsConfig.save(gameStorage.userData(), plan.engineEffectsPatch, recommended)
+                        data.put("engineEffects", savedEffects)
+                    }
+                    val wantMobilePerf = plan.mobilePerfEnabled
+                    if (wantMobilePerf != null) {
+                        val currentlyEnabled = "mobile-perf" in patches.enabledBuiltinIds()
+                        if (currentlyEnabled != wantMobilePerf) {
+                            patches.toggle("mobile-perf", wantMobilePerf, null)
+                            data.put("patches", patches.list())
+                        }
+                    }
+                    JSONObject()
+                        .put("tier", plan.tier)
+                        .put("cpuUsageApplied", plan.cpuUsageApplied)
+                        .put("notes", JSONArray(plan.notes))
+                })
+                emit()
+                return
+            }
             "turnip.delete" -> {
                 reply(runCatching {
                     check(!busy) { "已有任务正在执行，请等待或取消" }

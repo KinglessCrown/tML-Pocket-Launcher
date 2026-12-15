@@ -172,6 +172,15 @@ class MainActivity : ComponentActivity() {
     private val wallpaperImagePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importWallpaperImageFromRust(uri)
     }
+    private var pendingSettingsExportJson: String? = null
+    private val settingsExportCreator = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val payload = pendingSettingsExportJson
+        pendingSettingsExportJson = null
+        if (uri != null && payload != null) writeSettingsExportFromRust(uri, payload)
+    }
+    private val settingsImportPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importSettingsPresetFromRust(uri)
+    }
     private val rustBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             if (activeSearchKey.isNotEmpty()) {
@@ -747,6 +756,82 @@ class MainActivity : ComponentActivity() {
                 }
             } finally {
                 rustCfg.wallpaperVideoBusy = false
+            }
+        }
+    }
+
+    private fun exportSettingsPresetFromRust() {
+        ui.run {
+            try {
+                val res = ui.request("settings.exportPreset") as JSONObject
+                pendingSettingsExportJson = res.getString("json")
+                val fileName = res.optString("fileName").ifBlank { "tml-settings.json" }
+                settingsExportCreator.launch(fileName)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                pendingSettingsExportJson = null
+                ui.notify(error.localizedMessage ?: ui.t("导出配置失败"))
+            }
+        }
+    }
+
+    private fun writeSettingsExportFromRust(uri: Uri, payload: String) {
+        ui.run {
+            try {
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: error(ui.t("无法写入所选文件"))
+                }
+                ui.notify(ui.t("设置配置已导出。"))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ui.notify(error.localizedMessage ?: ui.t("导出配置失败"))
+            }
+        }
+    }
+
+    private fun importSettingsPresetFromRust(uri: Uri) {
+        ui.run {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        val buf = java.io.ByteArrayOutputStream()
+                        val chunk = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val n = input.read(chunk)
+                            if (n <= 0) break
+                            total += n
+                            require(total <= app.com.tmlpocket.feature.launcher.SettingsTransfer.MAX_IMPORT_BYTES) { "配置文件过大" }
+                            buf.write(chunk, 0, n)
+                        }
+                        buf.toString("UTF-8")
+                    } ?: error("无法读取所选文件")
+                }
+                val res = ui.request("settings.importPreset", params("json" to text)) as JSONObject
+                val tier = res.optString("tier", "custom")
+                val tierLabel = when (tier) {
+                    "low" -> ui.t("低配")
+                    "mid" -> ui.t("中配")
+                    "high" -> ui.t("高配")
+                    "flagship" -> ui.t("旗舰")
+                    else -> ui.t("自定义配置")
+                }
+                val noteCount = res.optJSONArray("notes")?.length() ?: 0
+                val msg = if (noteCount > 0) {
+                    ui.t("已导入配置（{tier}），部分不兼容项已自动适配本机。").replace("{tier}", tierLabel)
+                } else {
+                    ui.t("已导入配置（{tier}），下次启动游戏生效。").replace("{tier}", tierLabel)
+                }
+                ui.notify(msg)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ui.notify(ui.t(error.localizedMessage ?: "导入配置失败"))
             }
         }
     }
@@ -1529,6 +1614,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            action == "settings.exportPreset" -> exportSettingsPresetFromRust()
+            action == "settings.importPreset" -> settingsImportPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
             action == "settings.downloadModDev" -> ui.action("modDevelopment.download")
             action == "settings.devOptions" -> ui.action("system.developerOptions")
             action == "prompt:settings.launchArgs" -> {

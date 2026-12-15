@@ -502,6 +502,14 @@ fn m_pill(atlas: &mut TextureAtlas, label: &str, font_px: f32, has_icon: bool, d
     }
 }
 
+fn action_button_icon(action: &str) -> Option<u8> {
+    match action {
+        "settings.exportPreset" => Some(30),
+        "settings.importPreset" => Some(9),
+        _ => None,
+    }
+}
+
 fn is_dropdown_chips(title: &str, chips: &[SettingChip]) -> bool {
     !title.is_empty() && !chips.is_empty() && chips.iter().all(|c| c.progress < 0)
 }
@@ -519,7 +527,8 @@ fn measure_setting_block_lazy(block: &SettingBlock, width: f32, dp: f32, atlas: 
             let icon_w = if *icon == 255 { 0.0 } else { 24.0 * dp };
             let mut right_w = if badge.is_empty() { 0.0 } else { m_text(atlas, badge, 11.0 * dp, true, 160.0 * dp, 1, req).0 + 22.0 * dp };
             for b in buttons {
-                right_w += m_pill(atlas, &b.label, 12.0 * dp, false, dp, req) + 6.0 * dp;
+                let has_ico = action_button_icon(&b.action).is_some();
+                right_w += m_pill(atlas, &b.label, 12.0 * dp, has_ico, dp, req) + 6.0 * dp;
             }
             let stacked = narrow || right_w > width * 0.54;
             let text_w = if stacked {
@@ -541,7 +550,8 @@ fn measure_setting_block_lazy(block: &SettingBlock, width: f32, dp: f32, atlas: 
                     flow.place(bw);
                 }
                 for b in buttons {
-                    flow.place(m_pill(atlas, &b.label, 12.0 * dp, false, dp, req));
+                    let has_ico = action_button_icon(&b.action).is_some();
+                    flow.place(m_pill(atlas, &b.label, 12.0 * dp, has_ico, dp, req));
                 }
                 text_h + 10.0 * dp + flow.bottom() + 4.0 * dp
             } else {
@@ -726,7 +736,8 @@ fn draw_setting_block(
             let icon_w = if *icon == 255 { 0.0 } else { 24.0 * dp };
             let mut right_w = if badge.is_empty() { 0.0 } else { measure_text_w(atlas, badge, 11.0 * dp, true, 160.0 * dp).0 + 22.0 * dp };
             for b in buttons {
-                right_w += measure_pill_w(atlas, &b.label, 12.0 * dp, false, dp) + 6.0 * dp;
+                let has_ico = action_button_icon(&b.action).is_some();
+                right_w += measure_pill_w(atlas, &b.label, 12.0 * dp, has_ico, dp) + 6.0 * dp;
             }
             let stacked = narrow || right_w > r.w * 0.54;
             let tx = r.x + icon_w;
@@ -751,19 +762,21 @@ fn draw_setting_block(
                     draw_badge(b_centered, badge, palette.selected, palette.primary, 11.0 * dp, true, atlas, list);
                 }
                 for b in buttons {
-                    let br = flow.place(measure_pill_w(atlas, &b.label, 12.0 * dp, false, dp));
+                    let btn_ico = action_button_icon(&b.action);
+                    let br = flow.place(measure_pill_w(atlas, &b.label, 12.0 * dp, btn_ico.is_some(), dp));
                     let hid = next_id(hit_id);
                     let (p, br_d) = ctrl.push_hit_bounced(hid, br, b.action.as_str(), b.enabled);
-                    draw_pill_button(state, palette, br_d, &b.label, None, pill_style(b.style), b.enabled, p, dp, atlas, list);
+                    draw_pill_button(state, palette, br_d, &b.label, btn_ico, pill_style(b.style), b.enabled, p, dp, atlas, list);
                 }
             } else {
                 let mut rx = r.right();
                 for b in buttons.iter().rev() {
-                    let bw = measure_pill_w(atlas, &b.label, 12.0 * dp, false, dp);
+                    let btn_ico = action_button_icon(&b.action);
+                    let bw = measure_pill_w(atlas, &b.label, 12.0 * dp, btn_ico.is_some(), dp);
                     let br = Rect::new(rx - bw, r.y + (r.h - 34.0 * dp) * 0.5, bw, 34.0 * dp);
                     let hid = next_id(hit_id);
                     let (p, br_d) = ctrl.push_hit_bounced(hid, br, b.action.as_str(), b.enabled);
-                    draw_pill_button(state, palette, br_d, &b.label, None, pill_style(b.style), b.enabled, p, dp, atlas, list);
+                    draw_pill_button(state, palette, br_d, &b.label, btn_ico, pill_style(b.style), b.enabled, p, dp, atlas, list);
                     rx = br.x - 6.0 * dp;
                 }
                 if !badge.is_empty() {
