@@ -142,89 +142,12 @@ jobs:
             echo "Using ephemeral CI signing key (no RELEASE_KEYSTORE_BASE64 secret configured)."
           fi
 
-      - name: Patch tML-Pocket-Patches
+      - name: Apply Kindness patches
         shell: bash
         run: |
-          set -euo pipefail
-          python3 - <<'PATCH_EOF'
-          from pathlib import Path
-
-          root = Path("external/tML-Pocket-Patches")
-
-          def replace_once(rel_path: str, old: str, new: str) -> None:
-              p = root / rel_path
-              src = p.read_text(encoding="utf-8")
-              assert src.count(old) == 1, f"Anchor mismatch in {rel_path}: found {src.count(old)}x"
-              p.write_text(src.replace(old, new, 1), encoding="utf-8")
-
-          # 1. Blackhole & Sun Clock: skip LuminancePerfPatch when NoxusBoss is loaded
-          replace_once(
-              "Game/Performance/LuminancePerfPatch.cs",
-              '        if (!ModLoader.TryGetMod("Luminance", out Mod? luminanceMod) || luminanceMod?.Code is null)\n        {\n            return created;\n        }\n',
-              '        if (ModLoader.HasMod("NoxusBoss") || !ModLoader.TryGetMod("Luminance", out Mod? luminanceMod) || luminanceMod?.Code is null)\n        {\n            return created;\n        }\n',
-          )
-
-          # 2. Blackhole & Sun Clock: skip NoxusBossPerfPatch when NoxusBoss is loaded
-          replace_once(
-              "Game/Performance/NoxusBossPerfPatch.cs",
-              '        if (!ModLoader.TryGetMod("NoxusBoss", out Mod? noxusMod) || noxusMod?.Code is null)\n        {\n            return created;\n        }\n',
-              '        return created;\n',
-          )
-
-          # 3. Blackhole & Sun Clock: skip filterBypass & GraphicsDevice state-skip when NoxusBoss is loaded
-          #    (keeps mapCoalesce and tileSortSkip active)
-          replace_once(
-              "Game/Performance/GpuBandwidthFastPathPatch.cs",
-              'using Terraria.Map;\n',
-              'using Terraria.Map;\nusing Terraria.ModLoader;\n',
-          )
-          replace_once(
-              "Game/Performance/GpuBandwidthFastPathPatch.cs",
-              '        bool filterOk = TryInstallFilterBypass(created, order);\n        int gdHooks = InstallGraphicsDeviceFastPaths(created, order);\n',
-              '        bool hasNoxus = ModLoader.HasMod("NoxusBoss");\n        bool filterOk = !hasNoxus && TryInstallFilterBypass(created, order);\n        int gdHooks = hasNoxus ? 0 : InstallGraphicsDeviceFastPaths(created, order);\n',
-          )
-
-          # 4. Blackhole & Sun Clock: skip ScreenShaderData/ArmorShaderData replacement when NoxusBoss is loaded
-          replace_once(
-              "Game/Performance/SimulationAndWorldFastPathPatch.cs",
-              'using Terraria.ID;\n',
-              'using Terraria.ID;\nusing Terraria.ModLoader;\n',
-          )
-          replace_once(
-              "Game/Performance/SimulationAndWorldFastPathPatch.cs",
-              '        int shaderParamHooks = InstallShaderParamCaches(created, order);\n',
-              '        int shaderParamHooks = ModLoader.HasMod("NoxusBoss") ? 0 : InstallShaderParamCaches(created, order);\n',
-          )
-
-          # 5. Background fix: disable bgSingleQuad ILHook on Main.DrawBackground / OldDrawBackground
-          replace_once(
-              "Game/Performance/WorldRenderFastPathPatch.cs",
-              '        int bgSliceHooks = InstallBackgroundSliceCollapse(created, order);\n',
-              '        int bgSliceHooks = 0;\n',
-          )
-
-          # 6. Background & CosmicBackgroundSystem fix: stop deferring BackgroundTextureLoader
-          #    and stop injecting LazyTextures ILHooks into NoxusBoss / Luminance
-          replace_once(
-              "Game/Performance/PerfFixes/LazyTexturesPatch.cs",
-              '        (typeof(BackgroundTextureLoader), "ResizeArrays"),\n',
-              '',
-          )
-          replace_once(
-              "Game/Performance/PerfFixes/LazyTexturesPatch.cs",
-              '            foreach (Mod mod in mods)\n            {\n                if (mod.Code is null)\n                {\n                    continue;\n                }\n',
-              '            foreach (Mod mod in mods)\n            {\n                if (mod.Code is null || mod.Name is "NoxusBoss" or "Luminance")\n                {\n                    continue;\n                }\n',
-          )
-
-          # 7. Exo Mechs fix: skip 4-stage TickSplit when capped at 60 FPS
-          replace_once(
-              "Game/Performance/PerfFixes/HighFpsFramePatch.cs",
-              '            if (config.SplitTicks)\n            {\n',
-              '            bool allowSplitTicks = !string.Equals(capEnv, "60", StringComparison.Ordinal);\n            if (config.SplitTicks && allowSplitTicks)\n            {\n',
-          )
-
-          print("All 7 Kindness compatibility patches applied cleanly.")
-          PATCH_EOF
+          if [ -d kindness-patches ]; then
+            cp -rv kindness-patches/. external/tML-Pocket-Patches/
+          fi
 
       - name: Build arm64-v8a APK
         env:
