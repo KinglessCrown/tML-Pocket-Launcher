@@ -6,6 +6,7 @@ using System.Threading;
 using Microsoft.Xna.Framework.Graphics;
 using ReLogic.Content;
 using Terraria;
+using Terraria.GameContent;
 
 namespace MobileJoystick;
 
@@ -22,6 +23,52 @@ internal sealed class PeTextureWarmup : MobileSystem
     private Timer flush;
     private bool dirty;
 
+    public override void Load()
+    {
+        if (!Main.dedServ)
+            On_Main.LoadBackground += SyncBackgroundDimensions;
+    }
+
+    private static bool IsBackgroundTexture(string path) =>
+        path.StartsWith("Images/Background_", StringComparison.OrdinalIgnoreCase);
+
+    private static void SyncBackgroundDimensions(On_Main.orig_LoadBackground orig, Main self, int i)
+    {
+        orig(self, i);
+
+        // Vanilla Main.LoadBackground only populates Main.backgroundWidth/Height when
+        // TextureAssets.Background[i].State == AssetState.NotLoaded. If warmup or a mod
+        // already requested the asset asynchronously, those arrays stay 0 and DrawBackground()
+        // throws DivideByZeroException across every renderer (GLES3, ANGLE, Vulkan, DXVK).
+        var assets = TextureAssets.Background;
+        var widths = Main.backgroundWidth;
+        var heights = Main.backgroundHeight;
+        if (assets == null || widths == null || heights == null)
+            return;
+        if ((uint)i >= (uint)assets.Length || (uint)i >= (uint)widths.Length || (uint)i >= (uint)heights.Length)
+            return;
+        if (widths[i] > 0 && heights[i] > 0)
+            return;
+
+        var asset = assets[i];
+        if (asset == null)
+            return;
+
+        if (!asset.IsLoaded)
+        {
+            string assetPath = !string.IsNullOrEmpty(asset.Name) ? asset.Name : ("Images/Background_" + i);
+            asset = Main.Assets.Request<Texture2D>(assetPath, AssetRequestMode.ImmediateLoad);
+            assets[i] = asset;
+        }
+
+        var texture = asset?.Value;
+        if (texture != null && texture.Width > 0 && texture.Height > 0)
+        {
+            widths[i] = texture.Width;
+            heights[i] = texture.Height;
+        }
+    }
+
     public override void PostSetupContent()
     {
         string cache = Environment.GetEnvironmentVariable("TML_PE_TEXTURE_CACHE");
@@ -33,7 +80,10 @@ internal sealed class PeTextureWarmup : MobileSystem
         try
         {
             if (File.Exists(historyPath) && new FileInfo(historyPath).Length <= 65536)
-                previous = File.ReadLines(historyPath).Take(MaxEntries).Where(path => source.GetRawLength(path) > 0).ToArray();
+                previous = File.ReadLines(historyPath)
+                    .Take(MaxEntries)
+                    .Where(path => !IsBackgroundTexture(path) && source.GetRawLength(path) > 0)
+                    .ToArray();
         }
         catch (IOException error) { MobileControlsSession.Logger.Debug("PE texture history unavailable", error); }
         catch (UnauthorizedAccessException error) { MobileControlsSession.Logger.Debug("PE texture history unavailable", error); }
@@ -51,6 +101,7 @@ internal sealed class PeTextureWarmup : MobileSystem
         int remaining = MaxBytes;
         foreach (string path in starter.Concat(previous).Distinct(StringComparer.Ordinal))
         {
+            if (IsBackgroundTexture(path)) continue;
             int size = source.GetRawLength(path);
             if (size <= 0 || size > MaxTextureBytes || size > remaining) continue;
             Main.Assets.Request<Texture2D>(path, AssetRequestMode.AsyncLoad);
@@ -62,11 +113,12 @@ internal sealed class PeTextureWarmup : MobileSystem
     internal static void Record(string path)
     {
         if (Main.gameMenu) return;
+        path = path.Replace('\\', '/');
+        if (IsBackgroundTexture(path)) return;
         lock (Sync)
         {
             var session = active;
             if (session == null) return;
-            path = path.Replace('\\', '/');
             if (!session.names.Add(path)) return;
             session.recent.AddFirst(path);
             if (session.recent.Count > MaxEntries)
@@ -106,6 +158,8 @@ internal sealed class PeTextureWarmup : MobileSystem
 
     public override void Unload()
     {
+        if (!Main.dedServ)
+            On_Main.LoadBackground -= SyncBackgroundDimensions;
         lock (Sync)
         {
             if (active == this) active = null;
