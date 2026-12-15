@@ -254,15 +254,16 @@ jobs:
             exit 1
           fi
           SHORT_SHA="${GITHUB_SHA::7}"
-          TAG="kindness-b${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
-          OUT_APK="tML-Pocket-Kindness-b${GITHUB_RUN_NUMBER}-${SHORT_SHA}-arm64.apk"
+          TAG="kindness-b${GITHUB_RUN_NUMBER}"
+          OUT_APK="Kindness-b${GITHUB_RUN_NUMBER}-arm64.apk"
           cp "$APK_FILE" "$OUT_APK"
           ls -lh "$OUT_APK"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$OUT_APK" --clobber
           else
             gh release create "$TAG" "$OUT_APK" \
-              --title "tML Pocket Kindness (Build #${GITHUB_RUN_NUMBER} · ${SHORT_SHA})" \
-              --notes "Side-by-side Kindness arm64-v8a build from preview commit ${SHORT_SHA}." \
+              --target "$GITHUB_SHA" \
+              --title "Kindness #${GITHUB_RUN_NUMBER}" \
+              --notes "arm64-v8a · ${SHORT_SHA}" \
               --prerelease
           fi
