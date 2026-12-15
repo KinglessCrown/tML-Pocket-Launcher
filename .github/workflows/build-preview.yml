@@ -151,31 +151,79 @@ jobs:
 
           root = Path("external/tML-Pocket-Patches")
 
-          # 1. Keep FilterManager capturing during active boss fights (Nameless Deity blackhole)
-          gpu_bw = root / "Game/Performance/GpuBandwidthFastPathPatch.cs"
-          gpu_src = gpu_bw.read_text(encoding="utf-8")
-          target_gpu = "    private static bool HasVisibleActiveFilter(FilterManager self)\n    {\n"
-          replacement_gpu = (
-              target_gpu
-              + "        if (Main.CurrentFrameFlags.AnyActiveBossNPC)\n"
-              + "        {\n"
-              + "            return true;\n"
-              + "        }\n\n"
-          )
-          assert target_gpu in gpu_src, "HasVisibleActiveFilter anchor not found"
-          gpu_bw.write_text(gpu_src.replace(target_gpu, replacement_gpu, 1), encoding="utf-8")
+          def replace_once(rel_path: str, old: str, new: str) -> None:
+              p = root / rel_path
+              src = p.read_text(encoding="utf-8")
+              assert src.count(old) == 1, f"Anchor mismatch in {rel_path}: found {src.count(old)}x"
+              p.write_text(src.replace(old, new, 1), encoding="utf-8")
 
-          # 2. Skip TickSplit when capped at 60 FPS so HighFPSSupport + Exo Mechs stay clean
-          high_fps = root / "Game/Performance/PerfFixes/HighFpsFramePatch.cs"
-          fps_src = high_fps.read_text(encoding="utf-8")
-          target_fps = "            if (config.SplitTicks)\n            {\n"
-          replacement_fps = (
-              "            bool allowSplitTicks = !string.Equals(capEnv, \"60\", StringComparison.Ordinal);\n"
-              + "            if (config.SplitTicks && allowSplitTicks)\n            {\n"
+          # 1. Blackhole & Sun Clock: skip LuminancePerfPatch when NoxusBoss is loaded
+          replace_once(
+              "Game/Performance/LuminancePerfPatch.cs",
+              '        if (!ModLoader.TryGetMod("Luminance", out Mod? luminanceMod) || luminanceMod?.Code is null)\n        {\n            return created;\n        }\n',
+              '        if (ModLoader.HasMod("NoxusBoss") || !ModLoader.TryGetMod("Luminance", out Mod? luminanceMod) || luminanceMod?.Code is null)\n        {\n            return created;\n        }\n',
           )
-          assert target_fps in fps_src, "config.SplitTicks anchor not found"
-          high_fps.write_text(fps_src.replace(target_fps, replacement_fps, 1), encoding="utf-8")
-          print("Patched GpuBandwidthFastPathPatch.cs and HighFpsFramePatch.cs successfully.")
+
+          # 2. Blackhole & Sun Clock: skip NoxusBossPerfPatch when NoxusBoss is loaded
+          replace_once(
+              "Game/Performance/NoxusBossPerfPatch.cs",
+              '        if (!ModLoader.TryGetMod("NoxusBoss", out Mod? noxusMod) || noxusMod?.Code is null)\n        {\n            return created;\n        }\n',
+              '        return created;\n',
+          )
+
+          # 3. Blackhole & Sun Clock: skip filterBypass & GraphicsDevice state-skip when NoxusBoss is loaded
+          #    (keeps mapCoalesce and tileSortSkip active)
+          replace_once(
+              "Game/Performance/GpuBandwidthFastPathPatch.cs",
+              'using Terraria.Map;\n',
+              'using Terraria.Map;\nusing Terraria.ModLoader;\n',
+          )
+          replace_once(
+              "Game/Performance/GpuBandwidthFastPathPatch.cs",
+              '        bool filterOk = TryInstallFilterBypass(created, order);\n        int gdHooks = InstallGraphicsDeviceFastPaths(created, order);\n',
+              '        bool hasNoxus = ModLoader.HasMod("NoxusBoss");\n        bool filterOk = !hasNoxus && TryInstallFilterBypass(created, order);\n        int gdHooks = hasNoxus ? 0 : InstallGraphicsDeviceFastPaths(created, order);\n',
+          )
+
+          # 4. Blackhole & Sun Clock: skip ScreenShaderData/ArmorShaderData replacement when NoxusBoss is loaded
+          replace_once(
+              "Game/Performance/SimulationAndWorldFastPathPatch.cs",
+              'using Terraria.ID;\n',
+              'using Terraria.ID;\nusing Terraria.ModLoader;\n',
+          )
+          replace_once(
+              "Game/Performance/SimulationAndWorldFastPathPatch.cs",
+              '        int shaderParamHooks = InstallShaderParamCaches(created, order);\n',
+              '        int shaderParamHooks = ModLoader.HasMod("NoxusBoss") ? 0 : InstallShaderParamCaches(created, order);\n',
+          )
+
+          # 5. Background fix: disable bgSingleQuad ILHook on Main.DrawBackground / OldDrawBackground
+          replace_once(
+              "Game/Performance/WorldRenderFastPathPatch.cs",
+              '        int bgSliceHooks = InstallBackgroundSliceCollapse(created, order);\n',
+              '        int bgSliceHooks = 0;\n',
+          )
+
+          # 6. Background & CosmicBackgroundSystem fix: stop deferring BackgroundTextureLoader
+          #    and stop injecting LazyTextures ILHooks into NoxusBoss / Luminance
+          replace_once(
+              "Game/Performance/PerfFixes/LazyTexturesPatch.cs",
+              '        (typeof(BackgroundTextureLoader), "ResizeArrays"),\n',
+              '',
+          )
+          replace_once(
+              "Game/Performance/PerfFixes/LazyTexturesPatch.cs",
+              '            foreach (Mod mod in mods)\n            {\n                if (mod.Code is null)\n                {\n                    continue;\n                }\n',
+              '            foreach (Mod mod in mods)\n            {\n                if (mod.Code is null || mod.Name is "NoxusBoss" or "Luminance")\n                {\n                    continue;\n                }\n',
+          )
+
+          # 7. Exo Mechs fix: skip 4-stage TickSplit when capped at 60 FPS
+          replace_once(
+              "Game/Performance/PerfFixes/HighFpsFramePatch.cs",
+              '            if (config.SplitTicks)\n            {\n',
+              '            bool allowSplitTicks = !string.Equals(capEnv, "60", StringComparison.Ordinal);\n            if (config.SplitTicks && allowSplitTicks)\n            {\n',
+          )
+
+          print("All 7 Kindness compatibility patches applied cleanly.")
           PATCH_EOF
 
       - name: Build arm64-v8a APK
