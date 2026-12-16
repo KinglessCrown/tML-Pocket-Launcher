@@ -681,6 +681,7 @@ internal class LauncherController(private val context: Context) {
             "settings.importPreset" -> {
                 reply(runCatching {
                     check(!busy) { "已有任务正在执行，请等待或取消" }
+                    check(!gameRunning()) { "游戏正在运行，请返回并关闭游戏后修改安装或模组" }
                     val rawJson = params.getString("json")
                     val memInfo = readMemoryInfo()
                     val totalBytes = memInfo.totalMem.coerceAtLeast(0L)
@@ -742,6 +743,8 @@ internal class LauncherController(private val context: Context) {
                         .put("pendingRendererPlugin", pendingRenderer)
                         .put("pendingRendererPackage", pendingRendererPackage)
                         .put("pendingRendererId", pendingRendererId)
+                        .put("pendingDotnetRuntime", plan.pendingDotnetRuntime.orEmpty())
+                        .put("pendingComponentRuntime", plan.pendingComponentRuntime.orEmpty())
                         .put("missingDotnetRuntimes", JSONArray(plan.missingDotnetRuntimes))
                         .put("notes", JSONArray(plan.notes))
                 })
