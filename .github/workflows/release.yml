@@ -279,7 +279,6 @@ jobs:
             gh release create "${TAG}" \
               release-assets/*.apk \
               release-assets/SHA256SUMS.txt \
-              --draft \
               --target "${GITHUB_SHA}" \
               --title "Kindness tML-pocket ${TAG}" \
               --generate-notes
