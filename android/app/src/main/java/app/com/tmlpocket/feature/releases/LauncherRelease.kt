@@ -10,7 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal object LauncherRelease {
-    const val REPOSITORY = "FireworkSky/tML-Pocket-Launcher"
+    const val REPOSITORY = "KinglessCrown/tML-Pocket-Launcher"
     const val RELEASES_PAGE = "https://github.com/$REPOSITORY/releases/latest"
 
     fun latest(packageName: String = ""): JSONObject {
@@ -29,7 +29,8 @@ internal object LauncherRelease {
             val htmlUrl = release.optString("html_url").ifBlank { "https://github.com/$REPOSITORY/releases/tag/$tag" }
             val abis = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList())
             val isInferFlavor = packageName.endsWith(".infer")
-            val asset = selectApkAsset(release.optJSONArray("assets"), abis, isInferFlavor)
+            val isKindnessFlavor = packageName.endsWith(".kindness")
+            val asset = selectApkAsset(release.optJSONArray("assets"), abis, isInferFlavor, isKindnessFlavor)
             return JSONObject()
                 .put("tag", tag)
                 .put("title", release.optString("name", tag))
@@ -44,7 +45,7 @@ internal object LauncherRelease {
         }
     }
 
-    internal fun selectApkAsset(assets: JSONArray?, abis: List<String>, isInferFlavor: Boolean): JSONObject? {
+    internal fun selectApkAsset(assets: JSONArray?, abis: List<String>, isInferFlavor: Boolean, isKindnessFlavor: Boolean = false): JSONObject? {
         if (assets == null || assets.length() == 0) return null
         val primaryAbi = abis.firstOrNull().orEmpty().lowercase()
         val wantsArm64 = primaryAbi.contains("arm64") || abis.any { it.equals("arm64-v8a", ignoreCase = true) }
@@ -76,7 +77,9 @@ internal object LauncherRelease {
             }
 
             val isInferAsset = "infer" in lower || "tester" in lower
+            val isKindnessAsset = "kindness" in lower
             score += if (isInferFlavor == isInferAsset) 40 else -15
+            if (isKindnessFlavor) score += if (isKindnessAsset) 60 else -80
             if ("release" in lower) score += 10
             if ("debug" in lower) score -= 25
 

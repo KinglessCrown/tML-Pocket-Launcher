@@ -33,13 +33,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - variant: standard-arm64-v8a
+          - variant: kindness-arm64-v8a
             gradle_args: ""
             abi_glob: "*arm64-v8a*.apk"
-          - variant: antutu-arm64-v8a
-            gradle_args: "-PantutuCompat"
-            abi_glob: "*arm64-v8a*.apk"
-          - variant: armeabi-v7a
+          - variant: kindness-armeabi-v7a
             gradle_args: "-Parm32"
             abi_glob: "*armeabi-v7a*.apk"
 
@@ -201,7 +198,7 @@ jobs:
           "${APKSIGNER}" verify --verbose --print-certs "${APK_SRC}"
 
           mkdir -p build/release-apks
-          APK_NAME="tML.Pocket.Launcher-${TAG}-${{ matrix.variant }}.apk"
+          APK_NAME="Kindness.tML-pocket-${TAG}-${{ matrix.variant }}.apk"
           cp "${APK_SRC}" "build/release-apks/${APK_NAME}"
           SHA256="$(sha256sum "build/release-apks/${APK_NAME}" | awk '{print $1}')"
           SIZE="$(stat -c%s "build/release-apks/${APK_NAME}")"
@@ -284,6 +281,6 @@ jobs:
               release-assets/SHA256SUMS.txt \
               --draft \
               --target "${GITHUB_SHA}" \
-              --title "tML Pocket Launcher ${TAG}" \
+              --title "Kindness tML-pocket ${TAG}" \
               --generate-notes
           fi

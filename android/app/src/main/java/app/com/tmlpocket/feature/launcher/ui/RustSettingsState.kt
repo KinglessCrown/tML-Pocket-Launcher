@@ -522,7 +522,7 @@ internal class RustSettingsState(
                     }
                     ui.rustLocalModal = "updateAvail:${tag}\u001f$header$assetLine\n\n$title\n\n$notes"
                 } else if (!silent) {
-                    ui.rustLocalModal = "updateLatest:tML Pocket Launcher · $current"
+                    ui.rustLocalModal = "updateLatest:Kindness tML-pocket · $current"
                 }
             } catch (e: CancellationException) {
                 throw e

@@ -1230,7 +1230,7 @@ internal object RustSettingsPacker {
         p1.blocks.add(
             BlockOut.HeroHeader(
                 icon = 35,
-                title = "tML Pocket Launcher",
+                title = "Kindness tML-pocket",
                 subtitle = ui.t("在 Android 上玩 tModLoader。导入自己的 Terraria 资源，为不同玩法建立实例，各自保存角色、世界、模组和触控布局。"),
                 badge = "Android · ${BuildConfig.VERSION_NAME}",
             ),

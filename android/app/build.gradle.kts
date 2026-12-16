@@ -119,7 +119,7 @@ android {
     ndkVersion = "30.0.14904198 rc1"
 
     defaultConfig {
-        applicationId = "app.com.tmlpocket"
+        applicationId = "app.com.tmlpocket.kindness"
         val antutuCompat = providers.gradleProperty("antutuCompat").isPresent
         val localProps = Properties().apply {
             val file = rootProject.file("local.properties")
@@ -141,7 +141,7 @@ android {
         manifestPlaceholders["launcherLabel"] = when {
             antutuCompat -> "@string/app_name_antutu"
             inferTester -> "@string/app_name_infer"
-            else -> "@string/app_name"
+            else -> "@string/app_name_kindness"
         }
         buildConfigField("long", "DISCORD_APP_ID", "${if (discordSdk.isFile) discordAppId else 0L}L")
         buildConfigField(
@@ -151,8 +151,8 @@ android {
         )
         minSdk = if (arm32) 25 else 28
         targetSdk = 37
-        versionCode = 1040430
-        versionName = "0.2.1"
+        versionCode = 1040431
+        versionName = "0.2.1.1"
 
         externalNativeBuild {
             cmake {
