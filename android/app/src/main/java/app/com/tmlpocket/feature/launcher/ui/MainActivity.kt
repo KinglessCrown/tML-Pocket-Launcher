@@ -173,6 +173,7 @@ class MainActivity : ComponentActivity() {
         if (uri != null) importWallpaperImageFromRust(uri)
     }
     private var pendingSettingsExportJson: String? = null
+    private var settingsTransferBusy = false
     private val settingsExportCreator = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val payload = pendingSettingsExportJson
         pendingSettingsExportJson = null
@@ -761,6 +762,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun exportSettingsPresetFromRust() {
+        if (settingsTransferBusy) return
+        settingsTransferBusy = true
         ui.run {
             try {
                 val res = ui.request("settings.exportPreset") as JSONObject
@@ -771,30 +774,47 @@ class MainActivity : ComponentActivity() {
                 throw cancelled
             } catch (error: Exception) {
                 pendingSettingsExportJson = null
-                ui.notify(error.localizedMessage ?: ui.t("导出配置失败"))
+                ui.notify(error.localizedMessage ?: "导出配置失败")
+            } finally {
+                settingsTransferBusy = false
             }
         }
     }
 
+    private fun launchSettingsImportPickerFromRust() {
+        if (settingsTransferBusy || ui.state.optBoolean("busy")) return
+        try {
+            settingsImportPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+        } catch (error: Exception) {
+            ui.notify(error.localizedMessage ?: "导入配置失败")
+        }
+    }
+
     private fun writeSettingsExportFromRust(uri: Uri, payload: String) {
+        if (settingsTransferBusy) return
+        settingsTransferBusy = true
         ui.run {
             try {
                 withContext(Dispatchers.IO) {
                     contentResolver.openOutputStream(uri, "wt")?.use { out ->
                         out.write(payload.toByteArray(Charsets.UTF_8))
                         out.flush()
-                    } ?: error(ui.t("无法写入所选文件"))
+                    } ?: error("无法写入所选文件")
                 }
-                ui.notify(ui.t("设置配置已导出。"))
+                ui.notify("设置配置已导出。")
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                ui.notify(error.localizedMessage ?: ui.t("导出配置失败"))
+                ui.notify(error.localizedMessage ?: "导出配置失败")
+            } finally {
+                settingsTransferBusy = false
             }
         }
     }
 
     private fun importSettingsPresetFromRust(uri: Uri) {
+        if (settingsTransferBusy) return
+        settingsTransferBusy = true
         ui.run {
             try {
                 val text = withContext(Dispatchers.IO) {
@@ -824,6 +844,8 @@ class MainActivity : ComponentActivity() {
                 val pendingRenderer = res.optString("pendingRendererPlugin").trim()
                 val pendingRendererId = res.optString("pendingRendererId").trim()
                 val pendingRendererPkg = res.optString("pendingRendererPackage").trim()
+                val pendingDotnet = res.optString("pendingDotnetRuntime").trim()
+                val pendingComponent = res.optString("pendingComponentRuntime").trim()
                 val missingRuntimes = res.optJSONArray("missingDotnetRuntimes")?.libraryStrings().orEmpty()
                 val noteCount = res.optJSONArray("notes")?.length() ?: 0
                 val hasDownloads = pendingRenderer.isNotEmpty() || missingRuntimes.isNotEmpty()
@@ -836,19 +858,23 @@ class MainActivity : ComponentActivity() {
                 if (pendingRenderer.isNotEmpty()) {
                     val label = pendingRendererId.ifBlank { pendingRenderer }
                     try {
-                        ui.request(
+                        val dlRes = ui.request(
                             "renderers.download",
                             params(
                                 "id" to pendingRendererId,
                                 "packageName" to pendingRendererPkg,
                                 "selectIdentity" to pendingRenderer,
                             ),
-                        )
-                        ui.notify(ui.t("已自动下载并启用渲染器：{name}").replace("{name}", label))
+                        ) as JSONObject
+                        if (dlRes.optString("selectedIdentity").isNotEmpty()) {
+                            ui.notify(ui.t("已自动下载并启用渲染器：{name}").replace("{name}", label))
+                        } else {
+                            ui.notify(ui.t("渲染器 {name} 自动下载失败：{detail}").replace("{name}", label).replace("{detail}", ui.t("未找到对应的渲染器插件")))
+                        }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        val detail = error.localizedMessage ?: ui.t("下载失败")
+                        val detail = ui.t(error.localizedMessage ?: "下载失败")
                         ui.notify(ui.t("渲染器 {name} 自动下载失败：{detail}").replace("{name}", label).replace("{detail}", detail))
                     }
                 }
@@ -857,18 +883,26 @@ class MainActivity : ComponentActivity() {
                     try {
                         ui.notify(ui.t("正在自动下载 .NET {version} 运行时…").replace("{version}", major))
                         ui.request(op, params("selectAfterInstall" to false))
+                        val rtPatch = JSONObject()
+                        if (pendingDotnet == major) rtPatch.put("dotnetRuntime", major)
+                        if (pendingComponent == major) rtPatch.put("componentRuntime", major)
+                        if (rtPatch.length() > 0) {
+                            ui.request("settings.save", params("preferences" to rtPatch))
+                        }
                         ui.notify(ui.t("已安装 .NET {version} 运行时").replace("{version}", major))
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        val detail = error.localizedMessage ?: ui.t("下载失败")
+                        val detail = ui.t(error.localizedMessage ?: "下载失败")
                         ui.notify(ui.t(".NET {version} 自动下载失败：{detail}").replace("{version}", major).replace("{detail}", detail))
                     }
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                ui.notify(ui.t(error.localizedMessage ?: "导入配置失败"))
+                ui.notify(error.localizedMessage ?: "导入配置失败")
+            } finally {
+                settingsTransferBusy = false
             }
         }
     }
@@ -1652,7 +1686,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             action == "settings.exportPreset" -> exportSettingsPresetFromRust()
-            action == "settings.importPreset" -> settingsImportPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+            action == "settings.importPreset" -> launchSettingsImportPickerFromRust()
             action == "settings.downloadModDev" -> ui.action("modDevelopment.download")
             action == "settings.devOptions" -> ui.action("system.developerOptions")
             action == "prompt:settings.launchArgs" -> {

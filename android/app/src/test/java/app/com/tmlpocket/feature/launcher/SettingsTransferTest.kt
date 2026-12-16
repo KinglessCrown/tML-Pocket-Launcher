@@ -51,7 +51,7 @@ class SettingsTransferTest {
         .put("glesDiscardTargets", true)
 
     @Test
-    fun builtInTiersSavePerformanceProfileAndQueueMissingAngleAndDotnetWithoutTouchingCpuCores() {
+    fun builtInTiersSavePerformanceProfileAndDeferMissingAngleAndDotnetWithoutTouchingCpuCores() {
         for (tier in listOf("low", "mid", "high", "flagship")) {
             val effects = EngineEffectsConfig.preset(tier).put("tier", tier)
             val exported = SettingsTransfer.exportPreset(samplePreferences(), effects, mobilePerfEnabled = true)
@@ -77,16 +77,19 @@ class SettingsTransferTest {
             assertFalse(plan.preferencesPatch.has("steadyCores"))
 
             assertEquals("high", plan.preferencesPatch.optString("performanceProfile"))
-            assertEquals("11", plan.preferencesPatch.optString("dotnetRuntime"))
-            assertEquals("11", plan.preferencesPatch.optString("componentRuntime"))
             assertEquals(false, plan.preferencesPatch.optBoolean("adpfEnabled"))
             assertEquals(true, plan.preferencesPatch.optBoolean("swappyEnabled"))
             assertEquals(true, plan.preferencesPatch.optBoolean("gpuHighClock"))
             assertEquals(120, plan.preferencesPatch.optInt("gameFrameRateCap"))
             assertEquals(1600, plan.preferencesPatch.optInt("customResolutionWidth"))
 
+            // Missing ANGLE and .NET 11 are deferred until auto-download succeeds.
             assertEquals("dev.tml.renderer.angle:angle", plan.pendingRendererPlugin)
             assertFalse(plan.preferencesPatch.has("rendererPlugin"))
+            assertEquals("11", plan.pendingDotnetRuntime)
+            assertEquals("11", plan.pendingComponentRuntime)
+            assertFalse(plan.preferencesPatch.has("dotnetRuntime"))
+            assertFalse(plan.preferencesPatch.has("componentRuntime"))
             assertEquals(listOf("11"), plan.missingDotnetRuntimes)
         }
     }
@@ -115,7 +118,7 @@ class SettingsTransferTest {
     }
 
     @Test
-    fun customTierExportsAndAppliesCpuCoresAndCustomPerfConfig() {
+    fun customTierExportsAndAppliesCpuCoresAndHandlesUtf8BomAndBadTypes() {
         val customEffects = EngineEffectsConfig.preset("mid")
             .put("MaxActiveDustBudget", 950)
             .put("RenderTargetCadence", 4)
@@ -123,22 +126,33 @@ class SettingsTransferTest {
         val exported = SettingsTransfer.exportPreset(samplePreferences(), customEffects, mobilePerfEnabled = true)
         assertEquals("custom", exported.tier)
 
+        val mutated = JSONObject(exported.json)
+        mutated.getJSONObject("engineEffects").getJSONObject("config")
+            .put("TileBatching", "not-a-bool")
+            .put("LightingUpdateBudget", JSONObject.NULL)
+
         val installedDevice = sampleDevice.copy(
             availableRenderers = setOf("native", "vulkan", "dev.tml.renderer.angle:angle"),
             installedDotnetRuntimes = setOf("10", "11"),
         )
-        val plan = SettingsTransfer.parseImport(exported.json, installedDevice)
+        val plan = SettingsTransfer.parseImport("\uFEFF" + mutated.toString(), installedDevice)
         assertEquals("custom", plan.tier)
         assertTrue(plan.cpuUsageApplied)
         assertEquals("4,5,6,7", plan.preferencesPatch.optString("gameCores"))
         assertEquals(true, plan.preferencesPatch.optBoolean("steadyCores"))
         assertEquals("dev.tml.renderer.angle:angle", plan.preferencesPatch.optString("rendererPlugin"))
+        assertEquals("11", plan.preferencesPatch.optString("dotnetRuntime"))
+        assertEquals("11", plan.preferencesPatch.optString("componentRuntime"))
         assertNull(plan.pendingRendererPlugin)
+        assertNull(plan.pendingDotnetRuntime)
+        assertNull(plan.pendingComponentRuntime)
         assertTrue(plan.missingDotnetRuntimes.isEmpty())
         assertNotNull(plan.engineEffectsPatch)
         assertEquals(950, plan.engineEffectsPatch?.optInt("MaxActiveDustBudget"))
         assertEquals(4, plan.engineEffectsPatch?.optInt("RenderTargetCadence"))
         assertEquals(false, plan.engineEffectsPatch?.optBoolean("LazyTextures"))
+        assertFalse(plan.engineEffectsPatch!!.has("TileBatching"))
+        assertFalse(plan.engineEffectsPatch!!.has("LightingUpdateBudget"))
     }
 
     @Test
@@ -168,6 +182,7 @@ class SettingsTransferTest {
         assertEquals("profile", plan.preferencesPatch.optString("gameCores"))
         assertFalse(plan.preferencesPatch.has("gpuHighClock"))
         assertFalse(plan.preferencesPatch.has("dotnetRuntime"))
+        assertNull(plan.pendingDotnetRuntime)
         assertTrue(plan.missingDotnetRuntimes.isEmpty())
         assertTrue(plan.notes.isNotEmpty())
     }

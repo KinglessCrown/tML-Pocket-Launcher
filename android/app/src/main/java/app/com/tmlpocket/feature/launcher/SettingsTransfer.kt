@@ -16,8 +16,8 @@ import org.json.JSONObject
  * alongside custom PerfConfig.json overrides.
  *
  * Missing downloadable renderer plugins (e.g. ANGLE, DXVK, GL4ES, MobileGlues, MobileGL) and
- * missing .NET runtimes (10 / 11) are returned as pending downloads so import can fetch them
- * automatically.
+ * missing .NET runtimes (10 / 11) are deferred as pending selections until auto-download succeeds
+ * so cancelled or offline imports never leave the launcher pointing at an uninstalled component.
  */
 internal object SettingsTransfer {
     const val SCHEMA = "tml-pocket-settings-v1"
@@ -33,6 +33,26 @@ internal object SettingsTransfer {
     private val FRAME_RATE_CAPS = setOf(60, 120, 0)
     private val UPSCALE_FILTERS = setOf("smooth", "crisp", "cas")
     private val MEMORY_MODES = setOf("default", "balanced", "aggressive")
+
+    private val PERF_CONFIG_BOOL_KEYS = listOf(
+        "GcSustainedLowLatency",
+        "OffscreenDustCulling",
+        "OffscreenGoreCulling",
+        "TileBatching",
+        "HotLoopPooling",
+        "SimdLightBlur",
+        "BigLittleParallelTuning",
+        "AssetLookupCache",
+        "OffscreenVisualDrawCulling",
+        "LowEndCullMargins",
+        "ThermalAutoStepDown",
+    )
+
+    private val PERF_CONFIG_INT_KEYS = listOf(
+        "MaxActiveDustBudget",
+        "LightingUpdateBudget",
+        "RenderTargetCadence",
+    )
 
     data class DeviceCapabilities(
         val is64Bit: Boolean,
@@ -61,6 +81,8 @@ internal object SettingsTransfer {
         val tier: String,
         val cpuUsageApplied: Boolean,
         val pendingRendererPlugin: String?,
+        val pendingDotnetRuntime: String?,
+        val pendingComponentRuntime: String?,
         val missingDotnetRuntimes: List<String>,
         val notes: List<String>,
     )
@@ -149,7 +171,8 @@ internal object SettingsTransfer {
 
     fun parseImport(rawJson: String, device: DeviceCapabilities): ImportPlan {
         require(rawJson.toByteArray(Charsets.UTF_8).size <= MAX_IMPORT_BYTES) { "配置文件过大" }
-        val root = runCatching { JSONObject(rawJson.trim()) }
+        val cleaned = rawJson.removePrefix("\uFEFF").trim()
+        val root = runCatching { JSONObject(cleaned) }
             .getOrElse { throw IllegalArgumentException("配置文件格式无效") }
 
         // Allow direct import of a raw PerfConfig.json without touching CPU or rendering preferences.
@@ -167,6 +190,8 @@ internal object SettingsTransfer {
                 tier = detected,
                 cpuUsageApplied = false,
                 pendingRendererPlugin = null,
+                pendingDotnetRuntime = null,
+                pendingComponentRuntime = null,
                 missingDotnetRuntimes = emptyList(),
                 notes = emptyList(),
             )
@@ -185,6 +210,8 @@ internal object SettingsTransfer {
         val notes = mutableListOf<String>()
         val prefPatch = JSONObject()
         val missingRuntimes = linkedSetOf<String>()
+        var pendingDotnet: String? = null
+        var pendingComponent: String? = null
 
         val effectsTier = determineImportTier(root, effectsIn)
         val isCustom = effectsTier == "custom"
@@ -199,13 +226,16 @@ internal object SettingsTransfer {
                 effectsPatch = JSONObject().put("tier", effectsTier)
             } else {
                 val cfg = effectsIn.optJSONObject("config") ?: effectsIn
-                effectsPatch = extractPerfConfig(cfg)
+                val extracted = extractPerfConfig(cfg)
+                if (extracted.length() > 0) effectsPatch = extracted
             }
         }
 
         var cpuUsageApplied = false
         if (perfIn != null) {
-            applyPerformance(perfIn, prefPatch, device, missingRuntimes, notes)
+            val (pDotnet, pComp) = applyPerformance(perfIn, prefPatch, device, missingRuntimes, notes)
+            pendingDotnet = pDotnet
+            pendingComponent = pComp
             if (isCustom) {
                 cpuUsageApplied = applyCustomCpuUsage(perfIn, prefPatch, device, notes)
             }
@@ -234,6 +264,8 @@ internal object SettingsTransfer {
             tier = effectsTier,
             cpuUsageApplied = cpuUsageApplied,
             pendingRendererPlugin = pendingRenderer,
+            pendingDotnetRuntime = pendingDotnet,
+            pendingComponentRuntime = pendingComponent,
             missingDotnetRuntimes = missingRuntimes.toList(),
             notes = notes,
         )
@@ -265,25 +297,21 @@ internal object SettingsTransfer {
 
     private fun extractPerfConfig(source: JSONObject): JSONObject {
         val out = JSONObject()
-        val baseKeys = listOf(
-            "GcSustainedLowLatency",
-            "OffscreenDustCulling",
-            "OffscreenGoreCulling",
-            "MaxActiveDustBudget",
-            "LightingUpdateBudget",
-            "RenderTargetCadence",
-            "TileBatching",
-            "HotLoopPooling",
-            "SimdLightBlur",
-            "BigLittleParallelTuning",
-            "AssetLookupCache",
-            "OffscreenVisualDrawCulling",
-            "LowEndCullMargins",
-            "ThermalAutoStepDown",
-            "ThermalStepDownMode",
-        )
-        for (key in baseKeys) {
-            if (source.has(key)) out.put(key, source.get(key))
+        for (key in PERF_CONFIG_BOOL_KEYS) {
+            if (source.has(key) && source.opt(key) is Boolean) {
+                out.put(key, source.optBoolean(key))
+            }
+        }
+        for (key in PERF_CONFIG_INT_KEYS) {
+            if (source.has(key) && source.opt(key) is Number) {
+                out.put(key, (source.opt(key) as Number).toInt())
+            }
+        }
+        if (source.has("ThermalStepDownMode")) {
+            val raw = source.opt("ThermalStepDownMode")
+            if (raw is String || raw is Boolean) {
+                out.put("ThermalStepDownMode", EngineEffectsConfig.normalizeThermalMode(raw, "on"))
+            }
         }
         for ((key, _) in EngineEffectsConfig.EXTENDED_BOOL_DEFAULTS) {
             if (source.has(key) && source.opt(key) is Boolean) {
@@ -299,7 +327,10 @@ internal object SettingsTransfer {
         device: DeviceCapabilities,
         missingRuntimes: MutableSet<String>,
         notes: MutableList<String>,
-    ) {
+    ): Pair<String?, String?> {
+        var pendingDotnet: String? = null
+        var pendingComponent: String? = null
+
         val profile = perfIn.optString("performanceProfile")
         if (profile in LauncherSettings.PERFORMANCE_PROFILES) {
             prefPatch.put("performanceProfile", profile)
@@ -313,9 +344,13 @@ internal object SettingsTransfer {
         if (perfIn.has("dotnetRuntime") && perfIn.opt("dotnetRuntime") is String) {
             val major = perfIn.optString("dotnetRuntime").trim()
             if (major in device.supportedDotnetRuntimes) {
-                prefPatch.put("dotnetRuntime", major)
-                if (major !in device.installedDotnetRuntimes && major in device.downloadableDotnetRuntimes) {
+                if (major in device.installedDotnetRuntimes) {
+                    prefPatch.put("dotnetRuntime", major)
+                } else if (major in device.downloadableDotnetRuntimes) {
                     missingRuntimes.add(major)
+                    pendingDotnet = major
+                } else {
+                    notes.add("dotnet-unavailable")
                 }
             } else if (major.isNotEmpty()) {
                 notes.add("dotnet-unsupported")
@@ -327,9 +362,13 @@ internal object SettingsTransfer {
             when {
                 comp == DotnetRuntime.FOLLOW_GAME -> prefPatch.put("componentRuntime", comp)
                 comp in device.supportedDotnetRuntimes -> {
-                    prefPatch.put("componentRuntime", comp)
-                    if (comp !in device.installedDotnetRuntimes && comp in device.downloadableDotnetRuntimes) {
+                    if (comp in device.installedDotnetRuntimes) {
+                        prefPatch.put("componentRuntime", comp)
+                    } else if (comp in device.downloadableDotnetRuntimes) {
                         missingRuntimes.add(comp)
+                        pendingComponent = comp
+                    } else {
+                        notes.add("component-runtime-unavailable")
                     }
                 }
                 comp.isNotEmpty() -> notes.add("component-runtime-unsupported")
@@ -378,6 +417,8 @@ internal object SettingsTransfer {
                 notes.add("launch-args-skipped")
             }
         }
+
+        return pendingDotnet to pendingComponent
     }
 
     private fun applyCustomCpuUsage(

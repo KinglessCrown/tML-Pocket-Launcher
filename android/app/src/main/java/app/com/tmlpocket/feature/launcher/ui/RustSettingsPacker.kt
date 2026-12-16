@@ -424,19 +424,8 @@ internal object RustSettingsPacker {
             driversPanel.blocks.add(BlockOut.ActionRow(ui.t("最近一次渲染诊断"), buttons = listOf(BtnOut(ui.t("导出报告"), "renderDiag.share"))))
         }
 
-        driversPanel.blocks.add(buildSettingsTransferRow(ui))
         out.add(driversPanel)
     }
-
-    private fun buildSettingsTransferRow(ui: LauncherUi): BlockOut.ActionRow =
-        BlockOut.ActionRow(
-            title = ui.t("配置预设"),
-            detail = ui.t("导出或导入性能与游戏渲染设置。"),
-            buttons = listOf(
-                BtnOut(ui.t("导出"), "settings.exportPreset", enabled = !ui.state.optBoolean("busy")),
-                BtnOut(ui.t("导入"), "settings.importPreset", enabled = !ui.state.optBoolean("busy")),
-            ),
-        )
 
     private fun buildPerformance(ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
         val p = ui.preferences
@@ -599,7 +588,17 @@ internal object RustSettingsPacker {
                 background, action = "pref.bool:backgroundModLoading=${if (background) 0 else 1}",
             ))
         }
-        memPanel.blocks.add(buildSettingsTransferRow(ui))
+        val presetBusy = ui.state.optBoolean("busy")
+        memPanel.blocks.add(
+            BlockOut.ActionRow(
+                title = ui.t("配置预设"),
+                detail = ui.t("导出或导入性能与游戏渲染设置。"),
+                buttons = listOf(
+                    BtnOut(ui.t("导出"), "settings.exportPreset", enabled = !presetBusy),
+                    BtnOut(ui.t("导入"), "settings.importPreset", enabled = !presetBusy),
+                ),
+            ),
+        )
         out.add(memPanel)
 
         // --- Panel 4: Advanced & Power-User Settings (Collapsed by default for normal users!) ---
