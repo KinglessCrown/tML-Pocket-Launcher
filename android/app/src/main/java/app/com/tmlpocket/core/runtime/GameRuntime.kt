@@ -343,7 +343,8 @@ object GameRuntime {
         // also click under the sticks and convert a physical mouse into a finger.
         setEnvironment("SDL_TOUCH_MOUSE_EVENTS", "0")
         setEnvironment("SDL_MOUSE_TOUCH_EVENTS", "0")
-        setEnvironment("SDL_AUDIODRIVER", if (Build.VERSION.SDK_INT >= 27) "aaudio" else "openslES")
+        setEnvironment("SDL_AUDIODRIVER", resolveAudioDriver(preferences.optString("audioDriver", "auto"), Build.VERSION.SDK_INT))
+        setEnvironment("SDL_AUDIO_DEVICE_STREAM_ROLE", "game")
         setEnvironment("TML_ANDROID_SDK_INT", Build.VERSION.SDK_INT.toString())
         setEnvironment("TML_MODLOAD_UI_SYNC", "1")
         setEnvironment("TML_MUTE_LOADING_MUSIC", if (preferences.optBoolean("loadingMuteGameMusic", true)) "1" else "0")
@@ -372,6 +373,12 @@ object GameRuntime {
             }
             error(strings.getString(R.string.runtime_coreclr_failure, result, detail))
         }
+    }
+
+    internal fun resolveAudioDriver(preference: String?, sdkInt: Int): String = when (preference) {
+        "openslES" -> "openslES"
+        "aaudio" -> if (sdkInt >= 27) "aaudio" else "openslES"
+        else -> if (sdkInt >= 27) "aaudio" else "openslES"
     }
 
     internal fun shouldEnableBackbufferCas(

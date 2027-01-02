@@ -56,6 +56,7 @@ internal object RustSettingsPacker {
         SearchHit("Performance and runtime", ".NET memory reclamation", "Tune CoreCLR garbage collection frequency to reduce OOM crashes on low-RAM devices", "gc memory ram oom dotnet managed", flag = "adv"),
         SearchHit("Performance and runtime", "ADPF performance hints", "Reports frame timing and game state; disable to use system scheduling", "adpf performance hint game state clock cpu throttle", flag = "adv"),
         SearchHit("Performance and runtime", "Swappy frame pacing", "Controls VSync pacing; disable to present directly", "swappy frame pacing vsync fps stutter", flag = "adv"),
+        SearchHit("Performance and runtime", "Audio driver", "Choose AAudio or OpenSL ES for game sound output", "audio driver sound bluetooth delay latency aaudio opensles", flag = "adv"),
         SearchHit("Performance and runtime", "Faster Mod Loading", "Accelerates mod compilation and asset loading for faster modpack startup (enabled by default)", "faster mod loading fast mod load parallel lazy jit preload startup boot speed", flag = "adv"),
         SearchHit("Performance and runtime", ".NET runtime", "Choose .NET 10 / .NET 11 runtime per instance", "dotnet runtime 10 11", flag = "adv"),
         SearchHit("Game Rendering", "Save texture memory (Experimental)", "ASTC texture compression to reduce GPU and RAM usage", "astc texture compression memory"),
@@ -842,6 +843,19 @@ internal object RustSettingsPacker {
             advPanel.blocks.add(BlockOut.ToggleRow(ui.t("ADPF performance hints"), ui.t("Reports frame timing and game state to Android PowerHAL. Turn off if FPS decays over time on newer devices to use system scheduling. Applies on next launch."), adpf, action = "pref.bool:adpfEnabled=${if (adpf) 0 else 1}"))
             val swappy = p.optBoolean("swappyEnabled", true)
             advPanel.blocks.add(BlockOut.ToggleRow(ui.t("Swappy frame pacing"), ui.t("Uses Android Game SDK for VSync pacing. Turn off if FPS is unexpectedly low or uneven to present directly. Applies on next launch."), swappy, action = "pref.bool:swappyEnabled=${if (swappy) 0 else 1}"))
+            val curAudio = p.optString("audioDriver", "auto").takeIf { it in LauncherSettings.AUDIO_DRIVERS } ?: "auto"
+            val audioChips = listOf(
+                ChipOut(ui.t("Auto"), "pref.set:audioDriver=auto", curAudio == "auto"),
+                ChipOut("AAudio", "pref.set:audioDriver=aaudio", curAudio == "aaudio"),
+                ChipOut("OpenSL ES", "pref.set:audioDriver=openslES", curAudio == "openslES"),
+            )
+            advPanel.blocks.add(
+                BlockOut.ChipsRow(
+                    title = ui.t("Audio driver"),
+                    detail = ui.t("Try OpenSL ES if Bluetooth headphones have severe audio delay on your device. Applies on next launch."),
+                    chips = audioChips,
+                ),
+            )
 
             val gameCores = p.optString("gameCores", "profile")
             val idsArr = deviceInfo?.optJSONArray("cpuIds")

@@ -1,0 +1,146 @@
+diff --git a/src/audio/aaudio/SDL_aaudiofuncs.h b/src/audio/aaudio/SDL_aaudiofuncs.h
+--- a/src/audio/aaudio/SDL_aaudiofuncs.h
++++ b/src/audio/aaudio/SDL_aaudiofuncs.h
+@@ -54,9 +54,9 @@
+ SDL_PROC_UNUSED(aaudio_result_t, AAudioStream_waitForStateChange, (AAudioStream * stream, aaudio_stream_state_t inputState, aaudio_stream_state_t *nextState, int64_t timeoutNanoseconds))
+ SDL_PROC_UNUSED(aaudio_result_t, AAudioStream_read, (AAudioStream * stream, void *buffer, int32_t numFrames, int64_t timeoutNanoseconds))
+ SDL_PROC_UNUSED(aaudio_result_t, AAudioStream_write, (AAudioStream * stream, const void *buffer, int32_t numFrames, int64_t timeoutNanoseconds))
+-SDL_PROC_UNUSED(aaudio_result_t, AAudioStream_setBufferSizeInFrames, (AAudioStream * stream, int32_t numFrames))
+-SDL_PROC_UNUSED(int32_t, AAudioStream_getBufferSizeInFrames, (AAudioStream * stream))
+-SDL_PROC_UNUSED(int32_t, AAudioStream_getFramesPerBurst, (AAudioStream * stream))
++SDL_PROC(aaudio_result_t, AAudioStream_setBufferSizeInFrames, (AAudioStream * stream, int32_t numFrames))
++SDL_PROC(int32_t, AAudioStream_getBufferSizeInFrames, (AAudioStream * stream))
++SDL_PROC(int32_t, AAudioStream_getFramesPerBurst, (AAudioStream * stream))
+ SDL_PROC(int32_t, AAudioStream_getBufferCapacityInFrames, (AAudioStream * stream))
+ SDL_PROC(int32_t, AAudioStream_getFramesPerDataCallback, (AAudioStream * stream))
+ SDL_PROC_UNUSED(int32_t, AAudioStream_getXRunCount, (AAudioStream * stream))
+@@ -66,7 +66,7 @@
+ SDL_PROC_UNUSED(int32_t, AAudioStream_getDeviceId, (AAudioStream * stream))
+ SDL_PROC(aaudio_format_t, AAudioStream_getFormat, (AAudioStream * stream))
+ SDL_PROC_UNUSED(aaudio_sharing_mode_t, AAudioStream_getSharingMode, (AAudioStream * stream))
+-SDL_PROC_UNUSED(aaudio_performance_mode_t, AAudioStream_getPerformanceMode, (AAudioStream * stream))
++SDL_PROC(aaudio_performance_mode_t, AAudioStream_getPerformanceMode, (AAudioStream * stream))
+ SDL_PROC_UNUSED(aaudio_direction_t, AAudioStream_getDirection, (AAudioStream * stream))
+ SDL_PROC_UNUSED(int64_t, AAudioStream_getFramesWritten, (AAudioStream * stream))
+ SDL_PROC_UNUSED(int64_t, AAudioStream_getFramesRead, (AAudioStream * stream))
+diff --git a/src/audio/aaudio/SDL_aaudio.c b/src/audio/aaudio/SDL_aaudio.c
+--- a/src/audio/aaudio/SDL_aaudio.c
++++ b/src/audio/aaudio/SDL_aaudio.c
+@@ -28,6 +28,9 @@
+ #include "../../core/android/SDL_android.h"
+ #include <aaudio/AAudio.h>
+ 
++#if __ANDROID_API__ < 28
++#define AAUDIO_USAGE_GAME 14
++#endif
+ #if __ANDROID_API__ < 31
+ #define AAUDIO_FORMAT_PCM_I32 4
+ #endif
+@@ -58,6 +61,7 @@
+     SDL_SharedObject *handle;
+ #define SDL_PROC(ret, func, params) ret (*func) params;
+ #include "SDL_aaudiofuncs.h"
++    void (*AAudioStreamBuilder_setUsage)(AAudioStreamBuilder *builder, int32_t usage);
+ } AAUDIO_Data;
+ static AAUDIO_Data ctx;
+ 
+@@ -71,6 +75,9 @@
+         }                                                                                       \
+     } while (0);
+ #include "SDL_aaudiofuncs.h"
++    if (SDL_GetAndroidSDKVersion() >= 28) {
++        data->AAudioStreamBuilder_setUsage = (void (*)(AAudioStreamBuilder *, int32_t))SDL_LoadFunction(data->handle, "AAudioStreamBuilder_setUsage");
++    }
+     return true;
+ }
+ 
+@@ -327,6 +334,12 @@
+ 
+     const aaudio_direction_t direction = (recording ? AAUDIO_DIRECTION_INPUT : AAUDIO_DIRECTION_OUTPUT);
+     ctx.AAudioStreamBuilder_setDirection(builder, direction);
++    if (!recording && ctx.AAudioStreamBuilder_setUsage) {
++        const char *role = SDL_GetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE);
++        if (!role || !*role || SDL_strcasecmp(role, "game") == 0) {
++            ctx.AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
++        }
++    }
+     ctx.AAudioStreamBuilder_setErrorCallback(builder, AAUDIO_errorCallback, device);
+     ctx.AAudioStreamBuilder_setDataCallback(builder, AAUDIO_dataCallback, device);
+     // Some devices have flat sounding audio when low latency mode is enabled, but this is a better experience for most people
+@@ -358,14 +371,56 @@
+     }
+     ctx.AAudioStreamBuilder_delete(builder);
+ 
++    device->spec.freq = ctx.AAudioStream_getSampleRate(hidden->stream);
++    device->spec.channels = ctx.AAudioStream_getChannelCount(hidden->stream);
++
++    const int32_t capacity = ctx.AAudioStream_getBufferCapacityInFrames(hidden->stream);
++    const int32_t burst = ctx.AAudioStream_getFramesPerBurst(hidden->stream);
++    const aaudio_performance_mode_t perf_mode = ctx.AAudioStream_getPerformanceMode(hidden->stream);
++    int32_t buf_size = ctx.AAudioStream_getBufferSizeInFrames(hidden->stream);
++
++    // Bluetooth A2DP and legacy AudioTrack fallback streams often open with a 400-1000 ms
++    // buffer capacity. Trim the active AAudio buffer toward double-burst (with a safe 40 ms
++    // floor on non-low-latency paths) and avoid sizing SDL's triple-buffered mixbuf to capacity/2.
++    if (!recording && burst > 0 && capacity > 0) {
++        int32_t target = burst * 2;
++        if (perf_mode != AAUDIO_PERFORMANCE_MODE_LOW_LATENCY) {
++            const int32_t min_fallback_frames = (device->spec.freq > 0) ? (device->spec.freq / 25) : 1920;
++            if (target < min_fallback_frames) {
++                target = ((min_fallback_frames + burst - 1) / burst) * burst;
++            }
++        }
++        if (target > capacity) {
++            target = capacity;
++        }
++        if (buf_size > target && (perf_mode != AAUDIO_PERFORMANCE_MODE_LOW_LATENCY || buf_size > burst * 3)) {
++            const aaudio_result_t set_res = ctx.AAudioStream_setBufferSizeInFrames(hidden->stream, target);
++            if (set_res > 0) {
++                buf_size = set_res;
++            }
++        }
++    }
++
+     device->sample_frames = (int)ctx.AAudioStream_getFramesPerDataCallback(hidden->stream);
+     if (device->sample_frames == AAUDIO_UNSPECIFIED) {
+-        // We'll get variable frames in the callback, make sure we have at least half a buffer available
+-        device->sample_frames = (int)ctx.AAudioStream_getBufferCapacityInFrames(hidden->stream) / 2;
+-    }
+-
+-    device->spec.freq = ctx.AAudioStream_getSampleRate(hidden->stream);
+-    device->spec.channels = ctx.AAudioStream_getChannelCount(hidden->stream);
++        if (!recording && burst > 0) {
++            const int32_t max_chunk = (device->spec.freq > 0) ? (device->spec.freq / 50) : 960;
++            int32_t chosen = (buf_size > 0) ? (buf_size / 2) : (capacity / 2);
++            if (chosen > max_chunk) {
++                chosen = SDL_max(burst, max_chunk);
++            }
++            if (chosen < burst) {
++                chosen = burst;
++            }
++            if (capacity > 1 && chosen > capacity / 2) {
++                chosen = capacity / 2;
++            }
++            device->sample_frames = (int)chosen;
++        } else {
++            // We'll get variable frames in the callback, make sure we have at least half a buffer available
++            device->sample_frames = (int)(capacity / 2);
++        }
++    }
+ 
+     format = ctx.AAudioStream_getFormat(hidden->stream);
+     if (format == AAUDIO_FORMAT_PCM_I16) {
+@@ -397,9 +452,10 @@
+         return false;
+     }
+ 
+-    LOGI("AAudio Actually opened %u hz %s %u channels samples %u, buffers %d",
+-         device->spec.freq, SDL_GetAudioFormatName(device->spec.format),
+-         device->spec.channels, device->sample_frames, hidden->num_buffers);
++    SDL_Log("AAudio opened: %d Hz %s %d ch, perf=%d, burst=%d, buf=%d/%d, frames=%d",
++            device->spec.freq, SDL_GetAudioFormatName(device->spec.format),
++            device->spec.channels, (int)perf_mode, (int)burst,
++            (int)buf_size, (int)capacity, device->sample_frames);
+ 
+     if (start_stream) {
+         res = ctx.AAudioStream_requestStart(hidden->stream);

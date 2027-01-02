@@ -115,6 +115,9 @@ class LauncherSettings(private val context: Context) {
                     result.put("gameFrameRateCap", PatchRepository(context).legacyFrameRateCap())
                 }
                 result.put("fna3dSdl", "sdl3")
+                if (result.optString("audioDriver") !in AUDIO_DRIVERS) {
+                    result.put("audioDriver", "auto")
+                }
                 result.put("dotnetRuntime", DotnetRuntime.select(result.optString("dotnetRuntime")).major)
                 if (DotnetRuntime.supported.none { it.major == result.optString("componentRuntime") }) {
                     result.put("componentRuntime", DotnetRuntime.FOLLOW_GAME)
@@ -213,6 +216,7 @@ class LauncherSettings(private val context: Context) {
                 "glass" -> require(value is Number && value.toInt() in 25..50)
                 "touchOpacity" -> require(value is Number && value.toInt() in 20..100)
                 "fna3dSdl" -> require(value == "sdl3" || value == "sdl2")
+                "audioDriver" -> require(value in AUDIO_DRIVERS)
                 "vulkanDriver" -> require(value == "system" || value == "turnip" || (value is String && ImportedVulkanDrivers(context).find(value) != null)) { "The selected driver is not installed" }
                 "rendererPlugin" -> require(value is String && RendererSelection.isValidIdentity(value))
                 "renderResolutionPercent" -> require(value is Number && value.toInt() in MIN_RENDER_RESOLUTION_PERCENT..MAX_RENDER_RESOLUTION_PERCENT)
@@ -351,6 +355,7 @@ class LauncherSettings(private val context: Context) {
         const val MIN_MANAGED_HEAP_LIMIT_MIB = 512
         const val MAX_MANAGED_HEAP_LIMIT_MIB = 12288
         val PERFORMANCE_PROFILES = listOf("power-saving", "balanced", "high", "max", "ultra", "custom")
+        val AUDIO_DRIVERS = listOf("auto", "aaudio", "openslES")
         const val UNLIMITED_FRAME_RATE_CAP = 0
         const val MIN_FRAME_RATE_CAP = 30
         const val MAX_FRAME_RATE_CAP = 240
@@ -375,7 +380,7 @@ class LauncherSettings(private val context: Context) {
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
             "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "worldUpscaleFilter", "keepAspectRatio", "decoupledWorldScale", "dynamicResolutionScale", "uiResolutionPercent", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",
-            "dotnetRuntime", "cpuScheduling", "performanceProfile", "perfCustomCpu", "perfCustomAdpf", "perfCustomThermal", "perfCustomGc", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath", "backgroundModLoading",
+            "dotnetRuntime", "cpuScheduling", "performanceProfile", "perfCustomCpu", "perfCustomAdpf", "perfCustomThermal", "perfCustomGc", "adpfEnabled", "swappyEnabled", "audioDriver", "fastModLoad", "modLoadFastPath", "backgroundModLoading",
             "launchArguments", "autoBackup", "controlTextureSource",
         )
     }

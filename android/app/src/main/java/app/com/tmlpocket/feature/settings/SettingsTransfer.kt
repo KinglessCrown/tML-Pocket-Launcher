@@ -119,6 +119,7 @@ internal object SettingsTransfer {
             .put("managedHeapLimitMiB", preferences.optInt("managedHeapLimitMiB", 0))
             .put("adpfEnabled", preferences.optBoolean("adpfEnabled", true))
             .put("swappyEnabled", preferences.optBoolean("swappyEnabled", true))
+            .put("audioDriver", preferences.optString("audioDriver", "auto").takeIf { it in LauncherSettings.AUDIO_DRIVERS } ?: "auto")
             .put("modLoadFastPath", preferences.optBoolean("modLoadFastPath", true))
             .put("backgroundModLoading", preferences.optBoolean("backgroundModLoading", false))
             .put("gpuHighClock", preferences.optBoolean("gpuHighClock", false))
@@ -430,6 +431,10 @@ internal object SettingsTransfer {
             if (perfIn.has(key) && perfIn.opt(key) is Boolean) {
                 prefPatch.put(key, perfIn.optBoolean(key))
             }
+        }
+        val audioDrv = perfIn.optString("audioDriver").takeIf { it in LauncherSettings.AUDIO_DRIVERS }
+        if (audioDrv != null) {
+            prefPatch.put("audioDriver", audioDrv)
         }
 
         if (perfIn.has("gpuHighClock") && perfIn.opt("gpuHighClock") is Boolean) {
