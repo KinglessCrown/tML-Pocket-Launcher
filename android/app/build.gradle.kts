@@ -266,6 +266,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        
+            applicationIdSuffix = ".kind"
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

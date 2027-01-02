@@ -1,7 +1,7 @@
 <resources>
     <string name="settings_language">语言</string>
     <string name="settings_system_language">系统语言</string>
-    <string name="app_name">tML Pocket Launcher</string>
+    <string name="app_name">Kind tML-pocket</string>
     <string name="app_name_infer">tML Pocket Launcher Infer</string>
     <string name="background_mod_loading">正在后台加载游戏模组</string>
     <string name="background_download">正在下载并安装内容</string>

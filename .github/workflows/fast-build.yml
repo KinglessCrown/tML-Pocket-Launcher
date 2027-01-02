@@ -1,0 +1,109 @@
+name: Fast ARM64 Release Build
+
+on:
+  push:
+    branches:
+      - "feat/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fast-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-arm64:
+    name: Fast ARM64 Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: android/gradle/libs.versions.toml
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Add Rust arm64 target
+        run: rustup target add aarch64-linux-android
+
+      - name: Check layout and Rust UI tests
+        shell: pwsh
+        run: |
+          ./scripts/checks/check-layout.ps1
+          python -m unittest discover -s scripts/checks -p 'test_*.py'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --manifest-path android/native/perf-rs/Cargo.toml -p tml-launcher-ui-rs
+
+      - name: Set up Android SDK, NDK, and CMake
+        shell: python
+        run: |
+          import os, re, subprocess, sys
+          sdk = os.path.join(os.environ["ANDROID_HOME"], "cmdline-tools/latest/bin/sdkmanager")
+          yes = b"y\n" * 200
+          subprocess.run([sdk, "--licenses"], input=yes, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          out = subprocess.run([sdk, "--channel=3", "--list"], capture_output=True, text=True).stdout
+          pkgs = [line.split()[0] for line in out.splitlines() if line.strip()]
+          def vkey(s):
+              return [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in re.split(r"(\d+)", s)]
+          patterns = [
+              r"^platforms;android-37(\.0)?$",
+              r"^build-tools;37\.",
+              r"^cmake;(3\.28\.3|3\.31\.6|3\.22\.1)$",
+              r"^ndk;30\.0\.14904198$",
+          ]
+          selected = []
+          for pat in patterns:
+              matches = sorted([p for p in pkgs if re.match(pat, p)], key=vkey)
+              if matches:
+                  selected.append(matches[-1])
+          print("Installing SDK packages:", selected)
+          if not selected:
+              sys.exit("No matching SDK packages found")
+          subprocess.run([sdk, "--channel=3", *selected], input=yes, check=True)
+          subprocess.run([sdk, "--licenses"], input=yes, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+      - name: Cache tModLoader compile references
+        id: cache-tml
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tml-ref
+          key: tml-ref-v2026.10.3.1
+
+      - name: Download tModLoader compile references
+        if: steps.cache-tml.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/tml-ref"
+          curl -fSL "https://github.com/tModLoader/tModLoader/releases/download/v2026.10.3.1/tModLoader.zip" -o "${RUNNER_TEMP}/tModLoader.zip"
+          unzip -q "${RUNNER_TEMP}/tModLoader.zip" -d "${RUNNER_TEMP}/tml-ref"
+          rm -f "${RUNNER_TEMP}/tModLoader.zip"
+
+      - name: Build ARM64 release APK and run unit tests
+        env:
+          TML_REFERENCE_ROOT: ${{ runner.temp }}/tml-ref
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew :app:assembleRelease :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Upload ARM64 release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-fast-arm64-debug
+          path: android/app/build/outputs/apk/release/*arm64-v8a*.apk
+          retention-days: 7
